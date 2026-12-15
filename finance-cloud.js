@@ -153,6 +153,35 @@ function txRows(list){
 }
 const statusOptions=s=>['Ожидается','Возвращено','Просрочено'].map(o=>'<option '+(s===o?'selected':'')+'>'+o+'</option>').join('');
 function statusControl(kind,x){return canWrite()?'<select aria-label="Статус" onchange="changeStatus(\''+kind+'\',\''+x.id+'\',this.value)" ' + '' + '>'+statusOptions(x.status)+'</select>':esc(x.status)}
+// Monetary inputs are entered as decimal numbers. Round calculated amounts to kopecks.
+const roundMoney=value=>Math.round((value+Number.EPSILON)*100)/100;
+const commission=(price,rate)=>roundMoney(price*rate/100);
+function fundingValues(){
+  const deal=dialogKind==='deal',percent=deal&&$('fundingFeeMode').value==='percent';
+  const amount=Number($('fundingAmount').value)||0,price=Number($('fundingPrice').value)||0;
+  const rate=Number($('fundingRate').value)||0,pct=Number($('fundingPercent').value)||0;
+  const income=deal?(percent?commission(price,pct):rate):commission(amount,rate);
+  return {deal,percent,amount,price,pct,rate,income,total:roundMoney(amount+income)};
+}
+function updateFundingPreview(){
+  if(!dialogKind)return;
+  const v=fundingValues();
+  if(v.percent)$('fundingRate').value=String(v.income);
+  $('fundingPrincipal').textContent=money(v.amount);
+  $('fundingIncome').textContent=money(v.income);
+  $('fundingTotal').textContent=money(v.total);
+}
+function setFundingMode(){
+  const deal=dialogKind==='deal',percent=deal&&$('fundingFeeMode').value==='percent';
+  $('fundingDealFields').classList.toggle('hidden',!deal);
+  $('fundingPercentFields').classList.toggle('hidden',!percent);
+  for(const id of ['fundingPrice','fundingPercent']){$(id).disabled=!percent;$(id).required=percent;}
+  $('fundingFeeMode').disabled=!deal;
+  $('fundingRate').readOnly=percent;
+  $('fundingRate').step=deal?'.01':'.0001';
+  if(deal)$('fundingRateLabel').textContent=percent?'Расчётная комиссия компании, ₽':'Комиссия компании, ₽';
+  updateFundingPreview();
+}
 function openFunding(kind,id=''){
   if(!canWrite())return;
   dialogKind=kind;const deal=kind==='deal';const record=id?(deal?state.deals:state.bonuses).find(x=>x.id===id):null;
@@ -161,23 +190,32 @@ function openFunding(kind,id=''){
   $('fundingNameLabel').textContent=deal?'Объект / название сделки':'Тестовый клиент / код';
   $('fundingAmountLabel').textContent=deal?'Аванс риелтору, ₽':'Сумма финансирования, ₽';
   $('fundingRateLabel').textContent=deal?'Комиссия компании, ₽':'Вознаграждение, %';
+  $('fundingPrincipalLabel').textContent=deal?'Возврат аванса':'Возврат основной суммы';
   $('fundingAgentGroup').classList.toggle('hidden',!deal);
   $('fundingName').value=record?.name||'';$('fundingAgent').value=record?.agent||'';$('fundingDeveloper').value=record?.developer||'';
   $('fundingAmount').value=record?.[deal?'advance':'amount']??'';$('fundingAmount').min=deal?'0':'0.01';
-  $('fundingRate').value=record?.[deal?'fee':'rate']??(deal?'':'12.5');$('fundingRate').max=deal?'99999999999999.99':'100';
-  $('fundingIssued').value=record?.issue_date||today();$('fundingDue').value=record?.due||(deal?'':addDays(today(),7));$('fundingDue').required=!deal;
+  $('fundingRate').value=record?.[deal?'fee':'rate']??(deal?'0':'12.5');$('fundingRate').max=deal?'99999999999999.99':'100';
+  $('fundingPrice').value=record?.property_price??'';
+  $('fundingPercent').value=record?.fee_rate??'0.75';
+  // Existing manually-entered deals must keep their exact stored fee when opened.
+  $('fundingFeeMode').value=deal&&(!record||(record.property_price!=null&&record.fee_rate!=null&&Math.abs(commission(record.property_price,record.fee_rate)-record.fee)<.005))?'percent':'manual';
+  $('fundingIssued').value=record?.issue_date||today();$('fundingDue').value=record?.due||(deal?'':addDays(today(),7));$('fundingDue').required=!deal;$('fundingDue').min=$('fundingIssued').value;
+  setFundingMode();
   $('fundingModal').classList.add('open');
 }
 function openDeal(){openFunding('deal')}
 function openBonus(){openFunding('bonus')}
 function closeFunding(){$('fundingModal').classList.remove('open');dialogKind=null}
-$('fundingIssued').onchange=()=>{if(dialogKind==='bonus'&&$('fundingIssued').value)$('fundingDue').value=addDays($('fundingIssued').value,7)};
+$('fundingIssued').onchange=()=>{if(!$('fundingIssued').value)return;$('fundingDue').min=$('fundingIssued').value;if(dialogKind==='bonus')$('fundingDue').value=addDays($('fundingIssued').value,7)};
+$('fundingFeeMode').onchange=setFundingMode;
+for(const id of ['fundingAmount','fundingPrice','fundingPercent','fundingRate'])$(id).oninput=updateFundingPreview;
 $('fundingForm').onsubmit=async e=>{
   e.preventDefault();if(!dialogKind)return;
-  const deal=dialogKind==='deal',id=$('fundingId').value, name=$('fundingName').value.trim(), amount=Number($('fundingAmount').value),rate=Number($('fundingRate').value);
+  const v=fundingValues(),id=$('fundingId').value,name=$('fundingName').value.trim();
+  if(v.amount<0||v.income<0||!Number.isFinite(v.total)||v.total>99999999999999.99)return toast('Проверьте сумму возврата');
   const item={name,issue_date:$('fundingIssued').value,due:$('fundingDue').value||null};
-  Object.assign(item,deal?{agent:$('fundingAgent').value.trim(),developer:$('fundingDeveloper').value.trim(),advance:amount,fee:rate}:{amount,rate});
-  await withAction(async()=>{await writeRow(deal?'finance_deals':'finance_bonuses',id,item);closeFunding();redrawConfirmed();toast('Запись сохранена в базе')});
+  Object.assign(item,v.deal?{agent:$('fundingAgent').value.trim(),developer:$('fundingDeveloper').value.trim(),advance:v.amount,fee:v.income,property_price:v.percent?v.price:null,fee_rate:v.percent?v.pct:null}:{amount:v.amount,rate:v.rate});
+  await withAction(async()=>{await writeRow(v.deal?'finance_deals':'finance_bonuses',id,item);closeFunding();redrawConfirmed();toast('Запись сохранена в базе')});
 };
 async function changeStatus(kind,id,status){
   if(!canWrite()||busy){render();return}
@@ -189,7 +227,7 @@ function fundActions(kind,x){return (canWrite()?'<button class="iconbtn" title="
 function renderDeals(){
   const a=state.deals,pending=a.filter(x=>x.status!=='Возвращено');
   $('dealCount').textContent=a.length;$('dealAdvance').textContent=money(sum(a.map(x=>({amount:x.advance}))));$('dealExpected').textContent=money(sum(pending.map(x=>({amount:x.expected}))));$('dealIncome').textContent=money(sum(pending.map(x=>({amount:x.fee}))));
-  $('dealRows').innerHTML=a.map(x=>'<tr><td><b>'+esc(x.name)+'</b><div class="statnote">'+esc(x.developer||'')+'</div></td><td>'+esc(x.agent||'—')+'</td><td>'+money(x.advance)+'</td><td>'+money(x.expected)+'</td><td>'+statusControl('deal',x)+'</td><td>'+fundActions('deal',x)+'</td></tr>').join('')||'<tr><td colspan="6" class="empty">Сделок пока нет</td></tr>';
+  $('dealRows').innerHTML=a.map(x=>'<tr><td><b>'+esc(x.name)+'</b><div class="statnote">'+esc(x.developer||'')+'</div>'+(x.property_price!=null&&x.fee_rate!=null?'<div class="statnote">'+money(x.property_price)+' · '+Number(x.fee_rate).toLocaleString('ru-RU',{maximumFractionDigits:4})+'%</div>':'')+'</td><td>'+esc(x.agent||'—')+'</td><td>'+money(x.advance)+'</td><td class="positive">'+money(x.fee)+'</td><td>'+money(x.expected)+'</td><td>'+esc(x.due||'—')+'</td><td>'+statusControl('deal',x)+'</td><td>'+fundActions('deal',x)+'</td></tr>').join('')||'<tr><td colspan="8" class="empty">Сделок пока нет</td></tr>';
 }
 function renderBonus(){
   const a=state.bonuses,pending=a.filter(x=>x.status!=='Возвращено');
@@ -370,9 +408,6 @@ async function testConnection(){
 }
 if($('connectionTest'))$('connectionTest').onclick=testConnection;
 
-function renderLogo(data){if(!/^data:image\/(png|jpeg|webp);base64,/.test(data||''))return;const im=document.createElement('img');im.src=data;im.alt='Логотип компании';im.style.cssText='max-width:220px;max-height:100px;object-fit:contain';$('logoPreview').replaceChildren(im);const mark=im.cloneNode();mark.style.cssText='width:38px;height:38px;object-fit:contain';document.querySelector('.brandmark').replaceChildren(mark)}
-$('logoInput').onchange=e=>{const f=e.target.files[0];if(!f||!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>2097152){toast('Выберите PNG/JPG/WebP до 2 МБ');return}const r=new FileReader();r.onload=()=>{try{localStorage.setItem('mhf_logo_preview',r.result);renderLogo(r.result);toast('Логотип сохранён в этом браузере')}catch{toast('Не удалось сохранить логотип')}};r.readAsDataURL(f)};
-try{renderLogo(localStorage.getItem('mhf_logo_preview'))}catch{}
 render();renderDocuments();showLogin();
 if(!api)$('loginError').textContent='Библиотека подключения не загрузилась. Проверьте сеть и обновите страницу.';
 // Remove the previous offline demo cache. Keep financial data out of Cache Storage.
