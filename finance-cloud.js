@@ -417,7 +417,7 @@ const INVITE_TOKEN=/^[a-f0-9]{64}$/;
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const roleNames={admin:'Руководитель',accountant:'Бухгалтер',employee:'Сотрудник'};
 const inviteStatuses={pending:'Ожидает регистрации',processing:'Регистрация начата',used:'Использовано',expired:'Истекло',revoked:'Отозвано'};
-let registrationToken='',teamReady=false,teamSequence=0,teamAccess=[];
+let registrationToken='',teamReady=false,teamSequence=0,teamAccess=[],pendingInvite=null;
 function setRegistrationMode(enabled){
   $('loginForm').classList.toggle('hidden',enabled);
   $('registerForm').classList.toggle('hidden',!enabled);
@@ -464,7 +464,7 @@ $('registerForm').onsubmit=async e=>{
   finally{button.disabled=false;$('registerBack').disabled=false;$('registerPassword').value='';$('registerConfirm').value='';}
 };
 function clearTeamView(){
-  ++teamSequence;teamReady=false;teamAccess=[];
+  ++teamSequence;teamReady=false;teamAccess=[];pendingInvite=null;
   $('teamMembers').replaceChildren();$('teamInvites').replaceChildren();
   $('inviteLink').value='';$('inviteLinkBox').classList.add('hidden');$('inviteLinkInfo').textContent='';
   $('inviteMessage').textContent='';$('inviteEmail').value='';$('inviteCreate').disabled=true;
@@ -485,23 +485,65 @@ function renderTeam(data){
 function setTeamWarning(message){
   $('teamWarning').textContent=message;$('teamWarning').classList.toggle('hidden',!message);
 }
+// A bounded, authenticated request uses only the public key and user's JWT.
+// DB authorizes the actual role. Retry safe reads/idempotent invitation creation only.
+async function teamRpc(name,payload={},attempts=2){
+  let last={data:null,error:{code:'TEAM_NETWORK'}};
+  for(let attempt=0;attempt<attempts;attempt++){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),18000);
+    try{
+      const session=await api.auth.getSession();
+      if(session.error||!session.data?.session?.access_token)return {data:null,error:{code:'TEAM_AUTH'}};
+      const response=await fetch(SUPABASE_URL+'/rest/v1/rpc/'+name,{method:'POST',headers:{'apikey':SUPABASE_PUBLISHABLE_KEY,'Authorization':'Bearer '+session.data.session.access_token,'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store',signal:controller.signal,referrerPolicy:'no-referrer'});
+      const data=await response.json().catch(()=>null);
+      if(response.ok&&data!==null)return {data,error:null};
+      if(!response.ok&&![429,502,503,504].includes(response.status))return {data:null,error:{code:data?.code||(response.status===401?'TEAM_AUTH':'TEAM_HTTP_'+response.status)}};
+      last={data:null,error:{code:'TEAM_NETWORK'}};
+    }catch{last={data:null,error:{code:'TEAM_NETWORK'}}}
+    finally{clearTimeout(timer)}
+  }
+  return last;
+}
+async function checkRegistrationReady(){
+  for(let attempt=0;attempt<2;attempt++){
+    try{const r=await registrationFetch('GET',null,15000);if(r.ok&&r.data.ready===true)return true;}catch{}
+  }
+  return false;
+}
+const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+async function makePendingInvite(email,role){
+  if(pendingInvite?.email===email&&pendingInvite?.role===role)return pendingInvite;
+  const token=hex(crypto.getRandomValues(new Uint8Array(32)));
+  const hash=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))));
+  pendingInvite={email,role,token,hash};return pendingInvite;
+}
+function teamErrorText(error){
+  const c=error?.code||'';
+  if(c==='42501'||c==='TEAM_HTTP_403')return 'Нет прав на управление командой.';
+  if(c==='TEAM_AUTH'||c==='PGRST301'||c==='TEAM_HTTP_401')return 'Сеанс не подтверждён. Выйдите и войдите снова.';
+  if(c==='PGRST202'||c==='42883')return 'Серверный модуль команды ещё не доступен через API. Обновите страницу.';
+  if(c==='TEAM_NETWORK')return 'Не удалось получить ответ от сервера. Проверьте соединение и нажмите «Обновить».';
+  return 'Сервер не смог обработать запрос. Повторите позже.';
+}
 async function loadTeam(){
-  if(!isAdmin()||!user)return;
+  if(!isAdmin()||!user||busy)return;
   const sequence=++teamSequence,uid=user.id;teamReady=false;$('inviteCreate').disabled=true;$('teamRefresh').disabled=true;
   setTeamWarning('Проверяем доступность регистрации…');
   const current=()=>sequence===teamSequence&&user?.id===uid&&isAdmin();
   try{
-    const [team,edge]=await Promise.all([api.rpc('finance_team_list'),registrationFetch('GET',null,10000).catch(()=>({ok:false,data:{}}))]);
+    const [team,edgeReady]=await Promise.all([teamRpc('finance_team_list'),checkRegistrationReady()]);
     if(!current())return;
     if(team.error){
-      $('teamMembers').innerHTML='<tr><td colspan="4" class="empty">Список пока недоступен</td></tr>';
-      $('teamInvites').innerHTML='<tr><td colspan="5" class="empty">Приглашения пока недоступны</td></tr>';
-      setTeamWarning(team.error.code==='42501'?'Нет прав на управление командой.':'Серверный модуль команды ещё не установлен или недоступен. Действующий вход в систему продолжает работать.');
+      if(!teamAccess.length){
+        $('teamMembers').innerHTML='<tr><td colspan="4" class="empty">Список пока недоступен</td></tr>';
+        $('teamInvites').innerHTML='<tr><td colspan="5" class="empty">Приглашения пока недоступны</td></tr>';
+      }
+      setTeamWarning(teamErrorText(team.error)+(teamAccess.length?' Показан последний полученный список.':''));
       return;
     }
     renderTeam(team.data);
-    teamReady=edge.ok&&edge.data.ready===true;
-    setTeamWarning(teamReady?'':'Регистрация ещё не подключена: серверная функция недоступна. Управление существующими сотрудниками доступно.');
+    teamReady=edgeReady;
+    setTeamWarning(teamReady?'':'Не удалось проверить связь с сервером регистрации. Нажмите «Обновить».');
     $('inviteCreate').disabled=!teamReady;
   }catch{if(current())setTeamWarning('Не удалось получить список команды. Проверьте соединение.')}
   finally{if(current())$('teamRefresh').disabled=false;}
@@ -514,17 +556,24 @@ $('inviteForm').onsubmit=async e=>{
   if(!TEST_EMAIL.test(email)){$('inviteMessage').textContent='Используйте вымышленный логин @maklerhub.example.';return}
   if(!['accountant','employee'].includes(role))return;
   $('inviteCreate').disabled=true;$('inviteMessage').textContent='Создаём приглашение…';
+  let succeeded=false;
   await withAction(async()=>{
-    const r=await api.rpc('finance_team_issue',{p_email:email,p_role:role});
-    if(r.error){$('inviteMessage').textContent=r.error.code==='23505'?'Этот логин уже зарегистрирован или для него существует действующее приглашение.':'Не удалось создать приглашение. Проверьте доступ и соединение.';return;}
+    const attempt=await makePendingInvite(email,role);
+    const r=await teamRpc('finance_team_issue_v2',{p_email:email,p_role:role,p_token_hash:attempt.hash});
+    if(r.error){
+      if(r.error.code==='23505'){$('inviteMessage').textContent='Этот логин уже зарегистрирован или для него существует другое действующее приглашение. Обновите список и при необходимости отзовите старую ссылку.';pendingInvite=null;}
+      else if(r.error.code==='TEAM_NETWORK')$('inviteMessage').textContent='Ответ не получен. Нажмите «Создать приглашение» ещё раз с тем же логином и ролью — повтор не создаст дубль.';
+      else $('inviteMessage').textContent=teamErrorText(r.error);
+      return;
+    }
     const invite=r.data;
-    if(!INVITE_TOKEN.test(invite?.token||''))throw new Error('Invitation token missing');
-    $('inviteLink').value='https://finance.maklerhub.ru/#invite='+invite.token;
+    if(!invite?.id||invite.email!==email||invite.role!==role)throw new Error('Invitation response invalid');
+    $('inviteLink').value='https://finance.maklerhub.ru/#invite='+attempt.token;
     $('inviteLinkInfo').textContent='Логин: '+invite.email+' · '+roleNames[invite.role]+' · до '+dateTime(invite.expires_at);
     $('inviteLinkBox').classList.remove('hidden');$('inviteMessage').textContent='Приглашение создано.';
-    $('inviteEmail').value='';toast('Приглашение создано');
+    $('inviteEmail').value='';pendingInvite=null;succeeded=true;toast('Приглашение создано');
   });
-  if(isAdmin())await loadTeam();
+  if(isAdmin()&&succeeded)await loadTeam();else if(isAdmin())$('inviteCreate').disabled=!teamReady;
 };
 $('inviteCopy').onclick=async()=>{
   const value=$('inviteLink').value;if(!value||!isAdmin())return;
