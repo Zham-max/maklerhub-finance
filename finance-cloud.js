@@ -2,8 +2,25 @@
 'use strict';
 const SUPABASE_URL = 'https://ylxxkkzyfaupfoqbecuw.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_SXzfRprZsUuybw_IwJXC8g_h0_QA7on';
+// Give browser and storage calls a bounded wait. Preserve caller cancellation.
+async function financeFetch(input,init={}){
+  const controller=new AbortController();
+  const source=init.signal||(typeof Request!=='undefined'&&input instanceof Request?input.signal:null);
+  const cancel=()=>controller.abort(source?.reason);
+  if(source?.aborted)cancel();else source?.addEventListener('abort',cancel,{once:true});
+  const timer=setTimeout(()=>controller.abort(new DOMException('Finance request timeout','TimeoutError')),45000);
+  try{return await fetch(input,{...init,signal:controller.signal});}
+  finally{clearTimeout(timer);source?.removeEventListener('abort',cancel);}
+}
+function readFileBytes(file,ms=20000){
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(new Error('Не удалось прочитать файл за 20 секунд. Сохраните его на устройство и попробуйте снова.')),ms);
+    file.arrayBuffer().then(value=>{clearTimeout(timer);resolve(value)},error=>{clearTimeout(timer);reject(error)});
+  });
+}
 const api = window.supabase?.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  auth: {persistSession: false, autoRefreshToken: true, detectSessionInUrl: false}
+  auth: {persistSession: false, autoRefreshToken: true, detectSessionInUrl: false},
+  global: {fetch: financeFetch}
 });
 const $ = id => document.getElementById(id);
 const incomeCats=['Комиссия застройщика','Доход программы «Бонус»','Прочие доходы'];
@@ -154,20 +171,78 @@ function renderDocuments(){
   $('fileList').innerHTML=items.map(d=>'<div class="docrow"><span><b>'+esc(d.original_name)+'</b><span class="statnote"> · '+Math.round(d.size_bytes/1024)+' КБ</span></span><button class="btn" onclick="downloadDoc(\''+d.id+'\')">Скачать</button>'+(isAdmin()?'<button class="iconbtn" title="Удалить" onclick="deleteDoc(\''+d.id+'\')">⌫</button>':'')+'</div>').join('')||'<div class="empty">Документов пока нет</div>';
 }
 const allowedFiles={'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
+function uploadStatus(text,isError=false){
+  const el=$('uploadStatus');if(el){el.textContent=text;el.style.color=isError?'var(--red)':'var(--muted)';}
+}
+async function verifyFile(file){
+  if(file.size<1)throw new Error('Файл пустой.');
+  if(file.size>10485760)throw new Error('Размер файла превышает 10 МБ.');
+  if(file.name.length>255)throw new Error('Имя файла слишком длинное (до 255 символов).');
+  const bytes=new Uint8Array(await readFileBytes(file.slice(0,1024)));
+  const at=(offset,sequence)=>sequence.every((x,i)=>bytes[offset+i]===x);
+  let mime=null;
+  if(at(0,[0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]))mime='image/png';
+  else if(at(0,[0xff,0xd8,0xff]))mime='image/jpeg';
+  else if(at(0,[0x52,0x49,0x46,0x46])&&at(8,[0x57,0x45,0x42,0x50]))mime='image/webp';
+  else if(at(0,[0x25,0x50,0x44,0x46,0x2d]))mime='application/pdf';
+  if(!mime)throw new Error('Неподдерживаемый формат или повреждённый файл. Используйте PDF, JPG, PNG или WebP.');
+  return mime;
+}
+function uploadErrorDetails(error){
+  const raw=String(error?.statusCode||error?.status||error?.code||'');
+  const code=/^[A-Za-z0-9_ -]{1,40}$/.test(raw)?raw:'';
+  const description=String((error?.message||'')+' '+(error?.originalError?.message||'')).toLowerCase();
+  if(description.includes('timeout')||description.includes('aborted')||error?.name==='TimeoutError'||error?.originalError?.name==='TimeoutError')return 'Сервер не ответил за 45 секунд. Проверьте связь с Supabase.';
+  if(description.includes('не удалось прочитать файл'))return 'Файл недоступен для чтения. Сохраните его на устройство.';
+  if(code==='403'||code==='401'||code==='42501'||description.includes('row-level security'))return 'Недостаточно прав (RLS или авторизация)'+(code?' · '+code:'');
+  if(code==='413'||description.includes('size'))return 'Хранилище отклонило размер файла'+(code?' · '+code:'');
+  if(code==='404'||description.includes('bucket not found'))return 'Хранилище не найдено'+(code?' · '+code:'');
+  if(code==='409'||code==='23505')return 'Запись уже существует'+(code?' · '+code:'');
+  return 'Запрос отклонён или сеть недоступна'+(code?' · '+code:'');
+}
+$('fileInput').onchange=()=>{
+  const files=[...$('fileInput').files];uploadStatus(files.length?'Выбрано файлов: '+files.length+' · '+(files.reduce((sum,f)=>sum+f.size,0)/1048576).toFixed(2)+' МБ. Нажмите «Загрузить в базу».':'Файл не выбран.');
+};
 $('uploadDocs').onclick=async()=>{
   if(!canWrite())return;
-  const files=[...$('fileInput').files];if(!files.length)return toast('Выберите тестовый файл');
-  if(files.some(f=>!allowedFiles[f.type]||f.size<1||f.size>10485760||f.name.length>255))return toast('Поддерживаются PDF, JPG, PNG, WebP до 10 МБ');
-  const [kind,linkedId]=$('docLink').value.split(':');const link=kind?{[kind+'_id']:linkedId}:{};
-  await withAction(async()=>{
-    const bucket=api.storage.from('finance-documents');
-    for(const file of files){
-      const id=crypto.randomUUID(),object_path=user.id+'/'+id+'.'+allowedFiles[file.type];
-      ensure(await bucket.upload(object_path,file,{contentType:file.type,upsert:false}));
-      try{await writeRow('finance_documents','',{id,object_path,original_name:file.name,mime_type:file.type,size_bytes:file.size,...link})}catch(e){if(isAdmin())await bucket.remove([object_path]);throw e}
-    }
-    $('fileInput').value='';await loadState();toast('Документы загружены');
-  });
+  if(busy){uploadStatus('Дождитесь окончания текущего запроса.');return}
+  const files=[...$('fileInput').files];if(!files.length){uploadStatus('Сначала выберите тестовый файл.',true);return}
+  const [kind,linkedId]=$('docLink').value.split(':'),link=kind?{[kind+'_id']:linkedId}:{};
+  const btn=$('uploadDocs');btn.disabled=true;btn.textContent='Проверка…';
+  let done=0, stage='Проверка формата';uploadStatus('Проверяем размер и формат файла…');
+  try{
+    const checked=[];
+    for(const file of files)checked.push({file,mime:await verifyFile(file)});
+    const ok=await withAction(async()=>{
+      const bucket=api.storage.from('finance-documents');
+      try{
+        for(const {file,mime} of checked){
+          stage='Загрузка в Storage';btn.textContent='Загрузка '+(done+1)+' из '+files.length+'…';
+          uploadStatus(stage+' · '+(done+1)+' из '+files.length);
+          const id=crypto.randomUUID(),object_path=user.id+'/'+id+'.'+allowedFiles[mime];
+          // Send raw bytes with explicit MIME, avoiding multipart filename/encoding issues.
+          stage='Чтение файла';const bytes=await readFileBytes(file);stage='Загрузка в Storage';
+          ensure(await bucket.upload(object_path,bytes,{contentType:mime,cacheControl:'0',upsert:false}));
+          stage='Сохранение карточки документа';
+          try{
+            await writeRow('finance_documents','',{id,object_path,original_name:file.name,mime_type:mime,size_bytes:file.size,...link});
+          }catch(e){
+            if(isAdmin())await bucket.remove([object_path]);
+            throw e;
+          }
+          done++;
+        }
+        stage='Обновление списка';$('fileInput').value='';await loadState();
+        uploadStatus('Успешно загружено: '+done+' из '+files.length+'. Документы сохранены.');toast('Документы загружены');
+      }catch(e){
+        uploadStatus(stage+': '+uploadErrorDetails(e)+'. Успешно сохранено: '+done+' из '+files.length+(done?' — при повторе выберите только оставшиеся файлы.':''),true);
+        if(done)$('fileInput').value='';
+        throw e;
+      }
+    });
+    if(!ok&&done){await refresh();}
+  }catch(e){uploadStatus(stage+': '+(e?.message||'не удалось проверить файл'),true);}
+  finally{btn.disabled=false;btn.textContent='Загрузить в базу';}
 };
 async function downloadDoc(id){const d=state.documents.find(x=>x.id===id);if(!d||!user)return;await withAction(async()=>{const blob=ensure(await api.storage.from('finance-documents').download(d.object_path));const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=d.original_name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast('Документ скачан')})}
 async function deleteDoc(id){if(!isAdmin()||!confirm('Удалить документ?'))return;const d=state.documents.find(x=>x.id===id);if(!d)return;await withAction(async()=>{ensure(await api.storage.from('finance-documents').remove([d.object_path]));await removeRow('finance_documents',id);await loadState();toast('Документ удалён')})}
