@@ -174,6 +174,49 @@ const allowedFiles={'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png'
 function uploadStatus(text,isError=false){
   const el=$('uploadStatus');if(el){el.textContent=text;el.style.color=isError?'var(--red)':'var(--muted)';}
 }
+// Standard Storage REST upload with actual transmitted-byte progress.
+// Slow connections get 3 minutes per object; small finance mutations keep their 45s timeout.
+let activeUploadXhr=null;
+function uploadProgress(value,visible=true){
+  const bar=$('uploadProgress');if(!bar)return;
+  bar.classList.toggle('hidden',!visible);
+  if(value===null)bar.removeAttribute('value');else bar.value=Math.max(0,Math.min(100,value));
+}
+async function uploadWithProgress(objectPath,bytes,mime,onProgress){
+  const session=ensure(await api.auth.getSession())?.session;
+  if(!session?.access_token)throw new Error('Нет активной сессии.');
+  const path=objectPath.split('/').map(encodeURIComponent).join('/');
+  const endpoint=SUPABASE_URL+'/storage/v1/object/finance-documents/'+path;
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest();
+    const cancelBtn=$('cancelUpload');
+    activeUploadXhr=xhr;cancelBtn?.classList.remove('hidden');
+    function finish(){if(activeUploadXhr===xhr){activeUploadXhr=null;cancelBtn?.classList.add('hidden');}}
+    function fail(code,message){finish();const error=new Error(message);error.code=code;error.statusCode=xhr.status||undefined;reject(error)}
+    xhr.upload.onprogress=e=>{
+      if(e.lengthComputable&&e.total>0)onProgress(e.loaded,e.total);
+    };
+    xhr.onload=()=>{
+      if(xhr.status>=200&&xhr.status<300){finish();resolve();return;}
+      let body={};try{body=JSON.parse(xhr.responseText)}catch{}
+      fail(String(body.statusCode||xhr.status),String(body.message||body.error||'Storage rejected upload'));
+    };
+    xhr.onerror=()=>fail('UPLOAD_NETWORK','Storage network error');
+    xhr.ontimeout=()=>fail('UPLOAD_TIMEOUT','Storage upload timeout');
+    xhr.onabort=()=>fail('UPLOAD_CANCELLED','Upload cancelled by user');
+    try{
+      xhr.open('POST',endpoint,true);
+      xhr.timeout=180000;
+      xhr.setRequestHeader('apikey',SUPABASE_PUBLISHABLE_KEY);
+      xhr.setRequestHeader('Authorization','Bearer '+session.access_token);
+      xhr.setRequestHeader('Content-Type',mime);
+      xhr.setRequestHeader('x-upsert','false');
+      xhr.setRequestHeader('Cache-Control','no-cache');
+      xhr.send(bytes);
+    }catch(error){finish();reject(error)}
+  });
+}
+if($('cancelUpload'))$('cancelUpload').onclick=()=>{if(activeUploadXhr)activeUploadXhr.abort()};
 async function verifyFile(file){
   if(file.size<1)throw new Error('Файл пустой.');
   if(file.size>10485760)throw new Error('Размер файла превышает 10 МБ.');
@@ -192,6 +235,8 @@ function uploadErrorDetails(error){
   const raw=String(error?.statusCode||error?.status||error?.code||'');
   const code=/^[A-Za-z0-9_ -]{1,40}$/.test(raw)?raw:'';
   const description=String((error?.message||'')+' '+(error?.originalError?.message||'')).toLowerCase();
+  if(error?.code==='UPLOAD_CANCELLED')return 'Загрузка отменена пользователем. Проверьте список перед повтором.';
+  if(error?.code==='UPLOAD_TIMEOUT')return 'Сервер не подтвердил загрузку за 3 минуты. Попробуйте меньший файл или другую сеть.';
   if(description.includes('timeout')||description.includes('aborted')||error?.name==='TimeoutError'||error?.originalError?.name==='TimeoutError')return 'Сервер не ответил за 45 секунд. Проверьте связь с Supabase.';
   if(description.includes('не удалось прочитать файл'))return 'Файл недоступен для чтения. Сохраните его на устройство.';
   if(code==='403'||code==='401'||code==='42501'||description.includes('row-level security'))return 'Недостаточно прав (RLS или авторизация)'+(code?' · '+code:'');
@@ -201,7 +246,7 @@ function uploadErrorDetails(error){
   return 'Запрос отклонён или сеть недоступна'+(code?' · '+code:'');
 }
 $('fileInput').onchange=()=>{
-  const files=[...$('fileInput').files];uploadStatus(files.length?'Выбрано файлов: '+files.length+' · '+(files.reduce((sum,f)=>sum+f.size,0)/1048576).toFixed(2)+' МБ. Нажмите «Загрузить в базу».':'Файл не выбран.');
+  const files=[...$('fileInput').files];uploadProgress(0,false);uploadStatus(files.length?'Выбрано файлов: '+files.length+' · '+(files.reduce((sum,f)=>sum+f.size,0)/1048576).toFixed(2)+' МБ. Нажмите «Загрузить в базу».':'Файл не выбран.');
 };
 $('uploadDocs').onclick=async()=>{
   if(!canWrite())return;
@@ -209,7 +254,7 @@ $('uploadDocs').onclick=async()=>{
   const files=[...$('fileInput').files];if(!files.length){uploadStatus('Сначала выберите тестовый файл.',true);return}
   const [kind,linkedId]=$('docLink').value.split(':'),link=kind?{[kind+'_id']:linkedId}:{};
   const btn=$('uploadDocs');btn.disabled=true;btn.textContent='Проверка…';
-  let done=0, stage='Проверка формата';uploadStatus('Проверяем размер и формат файла…');
+  let done=0, stage='Проверка формата';uploadProgress(null);uploadStatus('Проверяем размер и формат файла…');
   try{
     const checked=[];
     for(const file of files)checked.push({file,mime:await verifyFile(file)});
@@ -222,7 +267,13 @@ $('uploadDocs').onclick=async()=>{
           const id=crypto.randomUUID(),object_path=user.id+'/'+id+'.'+allowedFiles[mime];
           // Send raw bytes with explicit MIME, avoiding multipart filename/encoding issues.
           stage='Чтение файла';const bytes=await readFileBytes(file);stage='Загрузка в Storage';
-          ensure(await bucket.upload(object_path,bytes,{contentType:mime,cacheControl:'0',upsert:false}));
+          uploadProgress(0);const started=Date.now();
+          await uploadWithProgress(object_path,bytes,mime,(sent,total)=>{
+            const p=Math.min(100,Math.round(sent*100/total));uploadProgress(p);
+            const elapsed=Math.round((Date.now()-started)/1000);
+            uploadStatus('Файл '+(done+1)+' из '+files.length+' · '+p+'% · '+(sent/1048576).toFixed(2)+' / '+(total/1048576).toFixed(2)+' МБ · '+elapsed+' сек.'+(p===100?' · ждём подтверждения сервера':' передано'));
+          });
+          uploadProgress(100);uploadStatus('Файл передан. Сохраняем карточку документа…');
           stage='Сохранение карточки документа';
           try{
             await writeRow('finance_documents','',{id,object_path,original_name:file.name,mime_type:mime,size_bytes:file.size,...link});
@@ -233,7 +284,7 @@ $('uploadDocs').onclick=async()=>{
           done++;
         }
         stage='Обновление списка';$('fileInput').value='';await loadState();
-        uploadStatus('Успешно загружено: '+done+' из '+files.length+'. Документы сохранены.');toast('Документы загружены');
+        uploadProgress(100);uploadStatus('Успешно загружено: '+done+' из '+files.length+'. Документы сохранены.');toast('Документы загружены');
       }catch(e){
         uploadStatus(stage+': '+uploadErrorDetails(e)+'. Успешно сохранено: '+done+' из '+files.length+(done?' — при повторе выберите только оставшиеся файлы.':''),true);
         if(done)$('fileInput').value='';
@@ -242,7 +293,7 @@ $('uploadDocs').onclick=async()=>{
     });
     if(!ok&&done){await refresh();}
   }catch(e){uploadStatus(stage+': '+(e?.message||'не удалось проверить файл'),true);}
-  finally{btn.disabled=false;btn.textContent='Загрузить в базу';}
+  finally{btn.disabled=false;btn.textContent='Загрузить в базу';$('cancelUpload')?.classList.add('hidden');if(done<files.length)uploadProgress(0,false);}
 };
 async function downloadDoc(id){const d=state.documents.find(x=>x.id===id);if(!d||!user)return;await withAction(async()=>{const blob=ensure(await api.storage.from('finance-documents').download(d.object_path));const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=d.original_name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast('Документ скачан')})}
 async function deleteDoc(id){if(!isAdmin()||!confirm('Удалить документ?'))return;const d=state.documents.find(x=>x.id===id);if(!d)return;await withAction(async()=>{ensure(await api.storage.from('finance-documents').remove([d.object_path]));await removeRow('finance_documents',id);await loadState();toast('Документ удалён')})}
