@@ -25,8 +25,20 @@ function readFileBytes(file,ms=20000){
     file.arrayBuffer().then(value=>{clearTimeout(timer);resolve(value)},error=>{clearTimeout(timer);reject(error)});
   });
 }
+// Finance is a shared-device-sensitive app. Keep only Auth tokens in tab-scoped
+// sessionStorage, never the password or financial records. Reload survives, while
+// normal tab closure ends local persistence. Fallback is memory if storage is blocked.
+const FINANCE_AUTH_KEY='mhf-finance-auth-v1';
+const FINANCE_PAGE_KEY='mhf-finance-page-v1';
+const sessionMemory=new Map();
+const sessionStore={
+  getItem(key){try{return window.sessionStorage.getItem(key)??sessionMemory.get(key)??null}catch{return sessionMemory.get(key)??null}},
+  setItem(key,value){try{window.sessionStorage.setItem(key,value);sessionMemory.delete(key)}catch{sessionMemory.set(key,value)}},
+  removeItem(key){sessionMemory.delete(key);try{window.sessionStorage.removeItem(key)}catch{}}
+};
+function clearStoredSession(){sessionStore.removeItem(FINANCE_AUTH_KEY);sessionStore.removeItem(FINANCE_PAGE_KEY);}
 const api = window.supabase?.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  auth: {persistSession: false, autoRefreshToken: true, detectSessionInUrl: false},
+  auth: {persistSession:true, storage:sessionStore, storageKey:FINANCE_AUTH_KEY, autoRefreshToken:true, detectSessionInUrl:false},
   global: {fetch: financeFetch}
 });
 const $ = id => document.getElementById(id);
@@ -39,7 +51,7 @@ showRegionLabels();
 const incomeCats=['Комиссия застройщика','Доход программы «Бонус»','Прочие доходы'];
 const expenseCats=['Маркетинг и реклама','Зарплаты и персонал','IT и технологии','Офисные расходы','Подрядчики','Продажи и развитие','Юридические услуги','Банковские расходы','Командировки','Прочие расходы'];
 const emptyState=()=>({transactions:[],deals:[],bonuses:[],documents:[],capital:0,company_name:'МАКЛЕР ХАБ'});
-let state=emptyState(), user=null, role=null, busy=false, dialogKind=null;
+let state=emptyState(), user=null, role=null, busy=false, dialogKind=null, restoringSession=false;
 const money = n => (Number(n)||0).toLocaleString('ru-RU',{minimumFractionDigits:0,maximumFractionDigits:2})+' ₽';
 const today = () => {const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 const addDays=(date,days)=>{const d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10)};
@@ -51,7 +63,7 @@ const ensure=r=>{if(r.error)throw r.error;return r.data};
 const friendly=e=>{console.warn('Finance request:',e?.code||e?.name||'error');return e?.code==='42501'?'Нет разрешения на операцию.':e?.code==='23503'?'Запись связана с документом. Сначала уберите связь.':e?.code==='23514'||e?.code==='22003'?'Проверьте суммы, даты и обязательные поля.':e?.message==='NO_MEMBERSHIP'?'Учётной записи не назначена роль. Обратитесь к администратору.':'Не удалось выполнить запрос. Проверьте подключение и повторите. Обновите данные перед повторной записью.'};
 const requireWrite=()=>{if(!canWrite())throw new Error('NO_MEMBERSHIP')};
 const requireAdmin=()=>{if(!isAdmin())throw new Error('NO_MEMBERSHIP')};
-async function withAction(fn){if(busy)return;busy=true;$('syncStatus').textContent='● Сохраняем / загружаем';try{await fn()}catch(e){toast(friendly(e));$('syncStatus').textContent='● Ошибка синхронизации';if(e?.message==='NO_MEMBERSHIP'&&user){await api.auth.signOut({scope:'local'}).catch(()=>{});user=null;role=null;state=emptyState();render();renderDocuments();$('auditRows').textContent='';showLogin('Учётная запись не имеет доступа.')}return false}finally{busy=false}if(user)$('syncStatus').textContent='● Общая база';return true}
+async function withAction(fn){if(busy)return;busy=true;$('syncStatus').textContent='● Сохраняем / загружаем';try{await fn()}catch(e){toast(friendly(e));$('syncStatus').textContent='● Ошибка синхронизации';if(e?.message==='NO_MEMBERSHIP'&&user){await api.auth.signOut({scope:'local'}).catch(()=>{});clearStoredSession();user=null;role=null;state=emptyState();render();renderDocuments();$('auditRows').textContent='';showLogin('Учётная запись не имеет доступа.')}return false}finally{busy=false}if(user)$('syncStatus').textContent='● Общая база';return true}
 async function all(table){
   const result=[];
   for(let offset=0;;offset+=500){
@@ -82,29 +94,100 @@ function applyRole(){
   $('capitalInput').disabled=!isAdmin();$('companyName').disabled=!isAdmin();
 }
 function showLogin(message=''){
-  clearTeamView();
-  setRegistrationMode(false);
+  clearTeamView();setRegistrationMode(false);
+  $('restorePanel').classList.add('hidden');
   $('loginScreen').classList.remove('hidden');$('appShell').classList.add('hidden');$('loginError').textContent=message;
   $('loginPassword').value='';closeModal();closeFunding();
 }
-function showApp(){$('loginScreen').classList.add('hidden');$('appShell').classList.remove('hidden');go('overview')}
+const PAGE_IDS=['overview','deals','bonus','capital','income','expenses','calculator','reports','documents','team','settings'];
+function savedPage(){
+  try{const v=JSON.parse(sessionStore.getItem(FINANCE_PAGE_KEY)||'null');
+    return v?.uid===user?.id&&PAGE_IDS.includes(v.page)&&(v.page!=='team'||isAdmin())?v.page:'overview';
+  }catch{return 'overview'}
+}
+function showApp(restorePage=false){
+  if(!user||!role)return;
+  $('restorePanel').classList.add('hidden');$('loginScreen').classList.add('hidden');$('appShell').classList.remove('hidden');
+  go(restorePage?savedPage():'overview');
+}
+function showRestore(message,canRetry){
+  $('loginScreen').classList.remove('hidden');$('appShell').classList.add('hidden');
+  $('loginForm').classList.add('hidden');$('registerForm').classList.add('hidden');$('restorePanel').classList.remove('hidden');
+  $('authHeading').textContent='Восстановление сеанса';
+  $('authSubtitle').textContent='Проверяем сохранённый вход и актуальные права доступа.';
+  $('restoreStatus').textContent=message;$('restoreActions').classList.toggle('hidden',!canRetry);
+  $('loginError').textContent='';$('loginPassword').value='';
+}
+function sessionDenied(error){
+  return error?.message==='NO_MEMBERSHIP'||error?.message==='TEST_EMAIL_ONLY'||error?.status===401||error?.status===403
+    ||error?.code==='42501'||error?.code==='PGRST301'||error?.name==='AuthSessionMissingError'
+    ||['refresh_token_not_found','refresh_token_already_used','session_not_found','bad_jwt','user_not_found','user_banned'].includes(error?.code);
+}
+function resetLocalFinance(message){
+  clearStoredSession();user=null;role=null;state=emptyState();$('loginEmail').value='';render();renderDocuments();$('auditRows').textContent='';showLogin(message);
+}
+async function endFinanceSession(message){
+  let serverConfirmed=true;
+  try{if(api){const result=await api.auth.signOut({scope:'local'});if(result?.error)serverConfirmed=false;}}catch{serverConfirmed=false;}
+  finally{resetLocalFinance(serverConfirmed?message:message+' Локальный сеанс удалён; сервер не подтвердил отзыв токена.')}
+}
+async function restoreFinanceSession(){
+  if(restoringSession||registrationToken||!api)return;
+  if(!sessionStore.getItem(FINANCE_AUTH_KEY)){showLogin();return;}
+  restoringSession=true;
+  showRestore('Восстанавливаем вход…',false);
+  try{
+    const result=await api.auth.getSession();if(result.error)throw result.error;
+    if(!result.data?.session){resetLocalFinance('Сеанс завершён. Войдите повторно.');return;}
+    // Do not trust browser-stored user metadata or roles. Get current Auth identity
+    // from the server, then check active membership and fetch records under RLS.
+    const actual=ensure(await api.auth.getUser());
+    if(!actual?.user?.email?.toLowerCase().endsWith('@maklerhub.example'))throw new Error('TEST_EMAIL_ONLY');
+    user=actual.user;await loadState();
+    if(!user||!role)throw new Error('NO_MEMBERSHIP');
+    showApp(true);
+  }catch(e){
+    if(sessionDenied(e)||!sessionStore.getItem(FINANCE_AUTH_KEY)){
+      await endFinanceSession(e?.message==='NO_MEMBERSHIP'?'Учётная запись заблокирована или не имеет доступа.':'Сеанс завершён. Войдите повторно.');
+    }else{
+      user=null;role=null;state=emptyState();
+      showRestore('Не удалось подтвердить связь с базой. Сеанс сохранён — попробуйте ещё раз.',true);
+    }
+  }finally{restoringSession=false;}
+}
+$('restoreRetry').onclick=restoreFinanceSession;
+$('restoreLogout').onclick=async()=>{if(restoringSession)return;showRestore('Завершаем сеанс…',false);await endFinanceSession('Вы вышли из системы.');};
 $('loginForm').addEventListener('submit',async e=>{
   e.preventDefault();if(!api){$('loginError').textContent='Не удалось загрузить библиотеку подключения. Обновите страницу.';return}
-  if($('loginButton').disabled)return;
+  if($('loginButton').disabled||restoringSession)return;
   $('loginButton').disabled=true;$('loginError').textContent='Подключение…';
+  let signedIn=false;
   try{
     const email=$('loginEmail').value.trim();
     if(!email.toLowerCase().endsWith('@maklerhub.example'))throw new Error('TEST_EMAIL_ONLY');
     const data=ensure(await api.auth.signInWithPassword({email,password:$('loginPassword').value}));
-    user=data.user;await loadState();$('loginPassword').value='';showApp();toast('Вход выполнен');
-  }catch(e){if(user)await api.auth.signOut({scope:'local'}).catch(()=>{});user=null;role=null;state=emptyState();showLogin(e.message==='TEST_EMAIL_ONLY'?'Для теста используйте только вымышленную учётную запись @maklerhub.example.':e.message==='NO_MEMBERSHIP'?friendly(e):'Не удалось войти. Проверьте тестовый логин, пароль, доступ и подключение.')}
+    if(!data.user||!data.session)throw new Error('NO_MEMBERSHIP');
+    signedIn=true;user=data.user;await loadState();
+    if(!user||!role)throw new Error('NO_MEMBERSHIP');
+    $('loginPassword').value='';showApp();toast('Вход выполнен');
+  }catch(e){
+    if(signedIn&&!sessionDenied(e)&&sessionStore.getItem(FINANCE_AUTH_KEY)){
+      user=null;role=null;state=emptyState();showRestore('Вход выполнен, но база пока не ответила. Повторите подключение без ввода пароля.',true);
+    }else if(signedIn){await endFinanceSession(e.message==='NO_MEMBERSHIP'?friendly(e):'Не удалось подтвердить доступ. Войдите снова.');}
+    else{user=null;role=null;state=emptyState();showLogin(e.message==='TEST_EMAIL_ONLY'?'Для теста используйте только вымышленную учётную запись @maklerhub.example.':'Не удалось войти. Проверьте тестовый логин, пароль, доступ и подключение.');}
+  }
   finally{$('loginButton').disabled=false}
 });
 async function logout(){
   if(busy){toast('Дождитесь окончания запроса');return;}
-  try{if(api)await api.auth.signOut({scope:'local'})}finally{user=null;role=null;state=emptyState();$('loginEmail').value='';render();renderDocuments();$('auditRows').textContent='';showLogin('Вы вышли из системы.')}
+  if(restoringSession)return;
+  // Hide sensitive data immediately even if the network is slow.
+  showRestore('Завершаем сеанс…',false);await endFinanceSession('Вы вышли из системы.');
 }
-if(api)api.auth.onAuthStateChange((event)=>{if(event==='SIGNED_OUT'&&user){user=null;role=null;state=emptyState();render();renderDocuments();$('auditRows').textContent='';showLogin('Сеанс завершён. Войдите повторно.')}});
+if(api)api.auth.onAuthStateChange((event)=>{
+  // Supabase callbacks must remain synchronous; no Auth or Data API calls inside.
+  if(event==='SIGNED_OUT'){clearStoredSession();if(user&&!restoringSession)resetLocalFinance('Сеанс завершён. Войдите повторно.');}
+});
 async function refresh(){if(!user)return;await withAction(async()=>{await loadState();toast('Данные обновлены')})}
 // Apply the actual server-confirmed row rather than re-reading all five sections.
 // Manual Refresh still fetches the complete shared state and verifies membership.
@@ -377,7 +460,7 @@ async function loadAudit(){
   await withAction(async()=>{const rows=ensure(await api.from('finance_audit_log').select('table_name,operation,happened_at,row_key').order('id',{ascending:false}).limit(30));$('auditRows').innerHTML=rows.map(r=>'<div class="docrow"><span>'+esc(({finance_transactions:'Операции',finance_deals:'Сделки',finance_bonuses:'Бонус',finance_settings:'Настройки',finance_documents:'Документы',finance_members:'Сотрудники'})[r.table_name]||r.table_name)+' · '+esc(({INSERT:'Создание',UPDATE:'Изменение',DELETE:'Удаление'})[r.operation])+'</span><small>'+esc(new Date(r.happened_at).toLocaleString('ru-RU'))+'</small></div>').join('')||'Нет изменений';toast('Журнал обновлён')});
 }
 function toast(t){let e=document.getElementById('toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),2400)}
-function go(page){if(page==='team'&&!isAdmin())return;document.querySelectorAll('.section').forEach(x=>x.classList.remove('active'));document.getElementById('page-'+page).classList.add('active');document.querySelectorAll('.navbtn').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=document.querySelector('[data-page="'+page+'"]').textContent.trim();document.getElementById('sidebar').classList.remove('open');if(page==='team')loadTeam()}
+function go(page){if(!PAGE_IDS.includes(page)||(page==='team'&&!isAdmin()))return;if(user)sessionStore.setItem(FINANCE_PAGE_KEY,JSON.stringify({uid:user.id,page}));document.querySelectorAll('.section').forEach(x=>x.classList.remove('active'));document.getElementById('page-'+page).classList.add('active');document.querySelectorAll('.navbtn').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=document.querySelector('[data-page="'+page+'"]').textContent.trim();document.getElementById('sidebar').classList.remove('open');if(page==='team')loadTeam()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function renderTx(type){let list=state.transactions.filter(x=>x.type===type);let q=(document.getElementById(type+'Search')?.value||'').toLowerCase();list=list.filter(x=>(x.name+' '+x.category+' '+(x.party||'')).toLowerCase().includes(q));document.getElementById(type+'Rows').innerHTML=txRows(list);if(type==='income')document.getElementById('incomeTotal').textContent=money(sum(list))}
 function render(){let ins=state.transactions.filter(x=>x.type==='income'),outs=state.transactions.filter(x=>x.type==='expense'),a=sum(ins),b=sum(outs);document.getElementById('statIncome').textContent=money(a);document.getElementById('statExpense').textContent=money(b);document.getElementById('statProfit').textContent=money(a-b);document.getElementById('statCount').textContent=state.transactions.length;document.getElementById('recentRows').innerHTML=state.transactions.slice(0,6).map(x=>'<tr><td><b>'+esc(x.name)+'</b></td><td>'+esc(x.category)+'</td><td>'+esc(x.date)+'</td><td>'+(x.type==='income'?'+':'−')+money(x.amount)+'</td><td><span class="tag">'+(x.type==='income'?'Поступление':'Учтено')+'</span></td></tr>').join('')||'<tr><td colspan="5" class="empty">Добавьте первую операцию</td></tr>';renderTx('income');renderTx('expense');document.getElementById('expAll').textContent=money(b);document.getElementById('expMarketing').textContent=money(sum(outs.filter(x=>x.category==='Маркетинг и реклама')));document.getElementById('expFixed').textContent=money(sum(outs.filter(x=>x.expense_kind==='fixed'||x.category==='Постоянные')));document.getElementById('expUnexpected').textContent=money(sum(outs.filter(x=>x.expense_kind==='unexpected'||x.category==='Непредвиденные')));let cats=[...new Set(outs.map(x=>x.category))];document.getElementById('expenseBreakdown').innerHTML=cats.length?cats.map(c=>{let v=sum(outs.filter(x=>x.category===c));return '<div style="margin:13px 0"><div style="display:flex;justify-content:space-between;margin-bottom:6px"><span>'+esc(c)+'</span><b>'+money(v)+'</b></div><div class="progress"><span style="width:'+Math.min(100,v/Math.max(1,b)*100)+'%"></span></div></div>'}).join(''):'<div class="empty">Пока нет расходов</div>';let months=[];for(let i=5;i>=0;i--){let d=new Date();d.setMonth(d.getMonth()-i);let m=d.getMonth(),y=d.getFullYear();let f=state.transactions.filter(x=>{let z=new Date(x.date+'T12:00:00');return z.getMonth()===m&&z.getFullYear()===y});months.push({label:d.toLocaleDateString('ru-RU',{month:'short'}),inc:sum(f.filter(x=>x.type==='income')),out:sum(f.filter(x=>x.type==='expense'))})}let max=Math.max(1,...months.flatMap(x=>[x.inc,x.out]));document.getElementById('chart').innerHTML=months.map(m=>'<div class="barcol"><div class="barpair"><div class="bar in" style="height:'+Math.max(3,m.inc/max*130)+'px"></div><div class="bar out" style="height:'+Math.max(3,m.out/max*130)+'px"></div></div><span class="barlabel">'+m.label+'</span></div>').join('');renderDeals();renderBonus();document.getElementById('capitalTotal').textContent=money(state.capital);document.getElementById('capitalInput').value=state.capital||'';let active=sum(state.deals.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.advance})))+sum(state.bonuses.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.amount})));document.getElementById('capitalActive').textContent=money(active);document.getElementById('capitalFree').textContent=money(state.capital-active);document.getElementById('capitalIncome').textContent=money(sum(state.deals.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.fee})))+sum(state.bonuses.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.reward}))));document.getElementById('pnl').innerHTML=[['Учтённые доходы',a],['Расходы компании',-b],['Прибыль до налога',a-b]].map((x,i)=>'<div style="display:flex;justify-content:space-between;padding:13px 0;border-bottom:1px solid var(--line);font-weight:'+(i===2?'750':'400')+'"><span>'+x[0]+'</span><b>'+money(x[1])+'</b></div>').join('');calc()}
@@ -623,6 +706,7 @@ $('teamInvites').onclick=async e=>{
 
 render();renderDocuments();showLogin();openInvitationFromUrl();
 if(!api)$('loginError').textContent='Библиотека подключения не загрузилась. Проверьте сеть и обновите страницу.';
+else if(!registrationToken&&sessionStore.getItem(FINANCE_AUTH_KEY))restoreFinanceSession();
 // Remove the previous offline demo cache. Keep financial data out of Cache Storage.
 if('serviceWorker' in navigator)navigator.serviceWorker.getRegistrations().then(regs=>Promise.all(regs.filter(r=>new URL(r.scope).pathname===new URL('./',location.href).pathname).map(r=>r.unregister()))).catch(()=>{});
 
