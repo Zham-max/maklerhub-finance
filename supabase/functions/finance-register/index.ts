@@ -2,7 +2,7 @@
 // This public endpoint authorizes registration by a one-time invitation, not a JWT.
 // Dashboard Details: turn OFF legacy "Verify JWT"; keep ordinary Auth signups disabled.
 // SUPABASE_SECRET_KEYS / SUPABASE_SERVICE_ROLE_KEY are provided by the runtime. Never put them in HTML.
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 
 const ORIGIN = "https://finance.maklerhub.ru";
 const TOKEN = /^[a-f0-9]{64}$/;

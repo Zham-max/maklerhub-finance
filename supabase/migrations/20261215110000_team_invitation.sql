@@ -24,7 +24,7 @@ on finance_private.team_invites(email) where used_at is null and revoked_at is n
 
 -- Only a CURRENT active administrator can create an invitation.
 -- Token is returned once; DB stores SHA-256, never the link or plaintext token.
-create or replace function public.finance_team_issue(p_email text,p_role text)
+create or replace function finance_private.finance_team_issue(p_email text,p_role text)
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -51,7 +51,7 @@ begin
       'expires_at',v_row.expires_at,'token',v_token);
 end $$;
 
-create or replace function public.finance_team_list()
+create or replace function finance_private.finance_team_list()
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
 begin
@@ -78,7 +78,7 @@ begin
 end $$;
 
 -- Can never modify an administrator, including the last administrator.
-create or replace function public.finance_team_update_member(p_user_id uuid,p_role text,p_active boolean)
+create or replace function finance_private.finance_team_update_member(p_user_id uuid,p_role text,p_active boolean)
 returns boolean language plpgsql security definer set search_path = ''
 as $$
 begin
@@ -93,7 +93,7 @@ begin
   return found;
 end $$;
 
-create or replace function public.finance_team_revoke(p_id uuid)
+create or replace function finance_private.finance_team_revoke(p_id uuid)
 returns boolean language plpgsql security definer set search_path = ''
 as $$
 begin
@@ -108,7 +108,7 @@ end $$;
 -- The following three RPCs are SERVER ONLY. No anonymous or logged-in browser
 -- can reserve an invite, assign membership, or release a reservation directly.
 -- UPDATE atomically claims a single valid invitation before creating an auth user.
-create or replace function public.finance_team_claim(p_token text,p_email text)
+create or replace function finance_private.finance_team_claim(p_token text,p_email text)
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
 declare v_row finance_private.team_invites%rowtype;
@@ -127,7 +127,7 @@ end $$;
 
 -- Finish and membership INSERT occur in ONE database transaction.
 -- Repeating an acknowledged/ambiguous finish for the same user is idempotent.
-create or replace function public.finance_team_finish(p_id uuid,p_claim_id uuid,p_user_id uuid)
+create or replace function finance_private.finance_team_finish(p_id uuid,p_claim_id uuid,p_user_id uuid)
 returns boolean language plpgsql security definer set search_path = ''
 as $$
 declare v_row finance_private.team_invites%rowtype;
@@ -145,7 +145,7 @@ begin
   return true;
 end $$;
 
-create or replace function public.finance_team_release(p_id uuid,p_claim_id uuid)
+create or replace function finance_private.finance_team_release(p_id uuid,p_claim_id uuid)
 returns boolean language plpgsql security definer set search_path = ''
 as $$
 begin
@@ -154,17 +154,60 @@ begin
   return found;
 end $$;
 
-revoke all on function public.finance_team_issue(text,text), public.finance_team_list(),
-  public.finance_team_update_member(uuid,text,boolean), public.finance_team_revoke(uuid),
-  public.finance_team_claim(text,text), public.finance_team_finish(uuid,uuid,uuid),
-  public.finance_team_release(uuid,uuid) from public, anon, authenticated, service_role;
+-- Privileged implementations live in a non-exposed schema. Only invoker wrappers
+-- are exposed through the Data API. Browser and server grants stay separate.
+grant usage on schema finance_private to service_role;
+create index if not exists team_invites_created_by_idx on finance_private.team_invites(created_by);
+create index if not exists team_invites_used_by_idx on finance_private.team_invites(used_by);
 
-grant execute on function public.finance_team_issue(text,text), public.finance_team_list(),
-  public.finance_team_update_member(uuid,text,boolean), public.finance_team_revoke(uuid)
-  to authenticated;
-grant execute on function public.finance_team_claim(text,text),
-  public.finance_team_finish(uuid,uuid,uuid), public.finance_team_release(uuid,uuid)
-  to service_role;
+create or replace function public.finance_team_issue(p_email text,p_role text)
+returns jsonb language sql security invoker set search_path = ''
+as $$ select finance_private.finance_team_issue(p_email,p_role); $$;
+revoke all on function finance_private.finance_team_issue(text,text), public.finance_team_issue(text,text)
+  from public, anon, authenticated, service_role;
+grant execute on function finance_private.finance_team_issue(text,text), public.finance_team_issue(text,text) to authenticated;
+
+create or replace function public.finance_team_list()
+returns jsonb language sql security invoker set search_path = ''
+as $$ select finance_private.finance_team_list(); $$;
+revoke all on function finance_private.finance_team_list(), public.finance_team_list()
+  from public, anon, authenticated, service_role;
+grant execute on function finance_private.finance_team_list(), public.finance_team_list() to authenticated;
+
+create or replace function public.finance_team_update_member(p_user_id uuid,p_role text,p_active boolean)
+returns boolean language sql security invoker set search_path = ''
+as $$ select finance_private.finance_team_update_member(p_user_id,p_role,p_active); $$;
+revoke all on function finance_private.finance_team_update_member(uuid,text,boolean), public.finance_team_update_member(uuid,text,boolean)
+  from public, anon, authenticated, service_role;
+grant execute on function finance_private.finance_team_update_member(uuid,text,boolean), public.finance_team_update_member(uuid,text,boolean) to authenticated;
+
+create or replace function public.finance_team_revoke(p_id uuid)
+returns boolean language sql security invoker set search_path = ''
+as $$ select finance_private.finance_team_revoke(p_id); $$;
+revoke all on function finance_private.finance_team_revoke(uuid), public.finance_team_revoke(uuid)
+  from public, anon, authenticated, service_role;
+grant execute on function finance_private.finance_team_revoke(uuid), public.finance_team_revoke(uuid) to authenticated;
+
+create or replace function public.finance_team_claim(p_token text,p_email text)
+returns jsonb language sql security invoker set search_path = ''
+as $$ select finance_private.finance_team_claim(p_token,p_email); $$;
+revoke all on function finance_private.finance_team_claim(text,text), public.finance_team_claim(text,text)
+  from public, anon, authenticated, service_role;
+grant execute on function finance_private.finance_team_claim(text,text), public.finance_team_claim(text,text) to service_role;
+
+create or replace function public.finance_team_finish(p_id uuid,p_claim_id uuid,p_user_id uuid)
+returns boolean language sql security invoker set search_path = ''
+as $$ select finance_private.finance_team_finish(p_id,p_claim_id,p_user_id); $$;
+revoke all on function finance_private.finance_team_finish(uuid,uuid,uuid), public.finance_team_finish(uuid,uuid,uuid)
+  from public, anon, authenticated, service_role;
+grant execute on function finance_private.finance_team_finish(uuid,uuid,uuid), public.finance_team_finish(uuid,uuid,uuid) to service_role;
+
+create or replace function public.finance_team_release(p_id uuid,p_claim_id uuid)
+returns boolean language sql security invoker set search_path = ''
+as $$ select finance_private.finance_team_release(p_id,p_claim_id); $$;
+revoke all on function finance_private.finance_team_release(uuid,uuid), public.finance_team_release(uuid,uuid)
+  from public, anon, authenticated, service_role;
+grant execute on function finance_private.finance_team_release(uuid,uuid), public.finance_team_release(uuid,uuid) to service_role;
 
 notify pgrst, 'reload schema';
 commit;
