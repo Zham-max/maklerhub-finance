@@ -290,7 +290,7 @@ $('uploadDocs').onclick=async()=>{
   const files=[...$('fileInput').files];if(!files.length){uploadStatus('Сначала выберите тестовый файл.',true);return}
   const [kind,linkedId]=$('docLink').value.split(':'),link=kind?{[kind+'_id']:linkedId}:{};
   const btn=$('uploadDocs');btn.disabled=true;btn.textContent='Проверка…';
-  let done=0, stage='Проверка формата';uploadProgress(null);uploadStatus('Проверяем размер и формат файла…');
+  let done=0, transferBytes=0, transferMs=0, stage='Проверка формата';uploadProgress(null);uploadStatus('Проверяем размер и формат файла…');
   try{
     const checked=[];
     for(const file of files)checked.push({file,mime:await verifyFile(file)});
@@ -309,6 +309,7 @@ $('uploadDocs').onclick=async()=>{
             const elapsed=Math.round((Date.now()-started)/1000);
             uploadStatus('Файл '+(done+1)+' из '+files.length+' · '+p+'% · '+(sent/1048576).toFixed(2)+' / '+(total/1048576).toFixed(2)+' МБ · '+elapsed+' сек.'+(p===100?' · ждём подтверждения сервера':' передано'));
           });
+          const confirmedMs=Math.max(1,Date.now()-started);
           uploadProgress(100);uploadStatus('Файл передан. Сохраняем карточку документа…');
           stage='Сохранение карточки документа';
           try{
@@ -317,10 +318,11 @@ $('uploadDocs').onclick=async()=>{
             if(isAdmin())await bucket.remove([object_path]);
             throw e;
           }
-          done++;
+          done++;transferBytes+=file.size;transferMs+=confirmedMs;
         }
         stage='Обновление списка';$('fileInput').value='';redrawConfirmed();
-        uploadProgress(100);uploadStatus('Успешно загружено: '+done+' из '+files.length+'. Документы сохранены.');toast('Документы загружены');
+        uploadProgress(100);const seconds=transferMs/1000,mbps=transferBytes*8/1000000/Math.max(.001,seconds);
+        uploadStatus('Успешно загружено: '+done+' из '+files.length+'. '+FINANCE_REGION+' · '+(transferBytes/1048576).toFixed(2)+' МиБ · '+seconds.toFixed(1)+' сек. до подтверждения Storage · '+mbps.toFixed(2)+' Мбит/с. Документы сохранены.');toast('Документы загружены');
       }catch(e){
         uploadStatus(stage+': '+uploadErrorDetails(e)+'. Успешно сохранено: '+done+' из '+files.length+(done?' — при повторе выберите только оставшиеся файлы.':''),true);
         if(done)$('fileInput').value='';
