@@ -1,8 +1,15 @@
 /* MAKLER HUB FINANCE — test integration. Only the public API key belongs here. */
 'use strict';
-const FINANCE_REGION = 'Франкфурт';
-const SUPABASE_URL = 'https://ylxxkkzyfaupfoqbecuw.supabase.co';
-const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_SXzfRprZsUuybw_IwJXC8g_h0_QA7on';
+// Fixed, isolated test environments. Only explicit ?region=seoul selects Korea.
+const REGION_CONFIGS=Object.freeze({
+  frankfurt:Object.freeze({label:'Франкфурт',url:'https://ylxxkkzyfaupfoqbecuw.supabase.co',key:'sb_publishable_SXzfRprZsUuybw_IwJXC8g_h0_QA7on'}),
+  seoul:Object.freeze({label:'Сеул',url:'https://mbdtyzakqpekcezuvobw.supabase.co',key:'sb_publishable_ZMfjSNbPlKETHH4Dh9JREg_dxc-pKtW'})
+});
+const selectedRegion=new URLSearchParams(window.location.search).get('region')==='seoul'?'seoul':'frankfurt';
+const selectedConfig=REGION_CONFIGS[selectedRegion];
+const FINANCE_REGION=selectedConfig.label;
+const SUPABASE_URL=selectedConfig.url;
+const SUPABASE_PUBLISHABLE_KEY=selectedConfig.key;
 // Give browser and storage calls a bounded wait. Preserve caller cancellation.
 async function financeFetch(input,init={}){
   const controller=new AbortController();
@@ -24,6 +31,14 @@ const api = window.supabase?.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY
   global: {fetch: financeFetch}
 });
 const $ = id => document.getElementById(id);
+function showRegionLabels(){
+  const lr=$('loginRegion'),wr=$('warningRegion'),fr=$('frankfurtLink'),se=$('seoulLink');
+  if(lr)lr.textContent='Тестовая база · '+FINANCE_REGION;
+  if(wr)wr.textContent=FINANCE_REGION;
+  if(fr){fr.classList.toggle('primary',selectedRegion==='frankfurt');fr.setAttribute('aria-current',selectedRegion==='frankfurt'?'page':'false')}
+  if(se){se.classList.toggle('primary',selectedRegion==='seoul');se.setAttribute('aria-current',selectedRegion==='seoul'?'page':'false')}
+}
+showRegionLabels();
 const incomeCats=['Комиссия застройщика','Доход программы «Бонус»','Прочие доходы'];
 const expenseCats=['Маркетинг и реклама','Зарплаты и персонал','IT и технологии','Офисные расходы','Подрядчики','Продажи и развитие','Юридические услуги','Банковские расходы','Командировки','Прочие расходы'];
 const emptyState=()=>({transactions:[],deals:[],bonuses:[],documents:[],capital:0,company_name:'МАКЛЕР ХАБ'});
