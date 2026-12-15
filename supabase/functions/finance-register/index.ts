@@ -64,7 +64,14 @@ Deno.serve(async (req) => {
     const claim=await admin.rpc("finance_team_claim",{p_token:token,p_email:email});
     if(claim.error) return reply(503,{code:"server"});
     const reservation=claim.data;
-    if(!reservation?.id||!reservation?.claim_id) return reply(400,{code:"invite_invalid"});
+    if(!reservation?.id||!reservation?.claim_id) {
+      const status=await admin.rpc("finance_team_registration_status",{p_token:token,p_email:email});
+      if(status.error)return reply(503,{code:"server"});
+      if(status.data==="completed")return reply(200,{ok:true,already:true});
+      if(status.data==="processing")return reply(409,{code:"processing"});
+      if(status.data==="pending")return reply(503,{code:"uncertain"});
+      return reply(400,{code:"invite_invalid"});
+    }
     const args={p_id:reservation.id,p_claim_id:reservation.claim_id};
     const release=async()=>await admin.rpc("finance_team_release",args);
     // Never accept client-supplied role; the invitation's database row provides it.

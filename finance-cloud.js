@@ -436,13 +436,27 @@ function openInvitationFromUrl(){
   registrationToken=token;setRegistrationMode(true);
 }
 $('registerBack').onclick=()=>{if($('registerButton').disabled)return;removeInviteFragment();setRegistrationMode(false);$('loginError').textContent='';};
-async function registrationFetch(method,body,ms=75000){
-  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),ms);
-  try{
-    const response=await fetch(TEAM_EDGE,{method,headers:{apikey:SUPABASE_PUBLISHABLE_KEY,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',referrerPolicy:'no-referrer',signal:controller.signal});
-    let data={};try{data=await response.json()}catch{}
-    return {ok:response.ok,status:response.status,data};
-  }finally{clearTimeout(timer)}
+// This endpoint authenticates by invitation token, not by a JWT or public API key.
+// A CORS-simple HTTPS request avoids a separate preflight round trip; no secrets in URLs.
+// Retry only when the response is unconfirmed, using the exact same invitation.
+async function registrationFetch(method,body,ms=30000){
+  let lastError;
+  const attempts=method==='POST'?2:1;
+  for(let attempt=0;attempt<attempts;attempt++){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),ms);
+    try{
+      const response=await fetch(TEAM_EDGE,{method,headers:body?{'Content-Type':'text/plain;charset=UTF-8'}:{},...(body?{body:JSON.stringify(body)}:{}),credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:controller.signal});
+      const data=await response.json().catch(()=>null);
+      if(response.status===401||(response.status===403&&data?.code!=='origin')){
+        const alternative=await fetch(TEAM_EDGE,{method,headers:{apikey:SUPABASE_PUBLISHABLE_KEY,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal});
+        let altData;try{altData=await alternative.json()}catch{altData={};}
+        if(altData&&!(alternative.status>=500&&attempt+1<attempts))return {ok:alternative.ok,status:alternative.status,data:altData};
+      }else if(data&&!(response.status>=500&&attempt+1<attempts))return {ok:response.ok,status:response.status,data};
+      lastError=new Error('Registration server response not confirmed');
+    }catch(e){lastError=e}
+    finally{clearTimeout(timer)}
+  }
+  throw lastError||new Error('Connection unavailable');
 }
 $('registerForm').onsubmit=async e=>{
   e.preventDefault();
@@ -456,11 +470,11 @@ $('registerForm').onsubmit=async e=>{
     const r=await registrationFetch('POST',{token:registrationToken,email,password});
     if(r.ok&&r.data.ok===true){
       removeInviteFragment();setRegistrationMode(false);$('loginEmail').value=email;
-      $('loginError').textContent='Аккаунт создан. Войдите с новым паролем.';$('loginPassword').focus();return;
+      $('loginError').textContent=r.data.already?'Аккаунт уже был создан. Войдите с паролем, который указали при регистрации.':'Аккаунт создан. Войдите с новым паролем.';$('loginPassword').focus();return;
     }
-    const messages={invite_invalid:'Ссылка недействительна, использована, отозвана или логин не совпадает. Обратитесь к руководителю.',invalid:'Проверьте логин и требования к паролю.',create_failed:'Аккаунт не удалось создать. Возможно, логин уже существует. Обратитесь к руководителю.',uncertain:'Ответ сервера не подтверждён. Попробуйте войти с новым паролем; если не получится, обратитесь к руководителю.',server:'Серверная часть регистрации пока недоступна. Обратитесь к руководителю.',not_configured:'Серверная часть ещё не настроена.'};
+    const messages={processing:'Регистрация по этой ссылке уже выполняется. Подождите и попробуйте войти с указанным паролем. Если аккаунт ещё не появился, повторите попытку по этой же ссылке.',invite_invalid:'Ссылка недействительна, использована, отозвана или логин не совпадает. Обратитесь к руководителю.',invalid:'Проверьте логин и требования к паролю.',create_failed:'Аккаунт не удалось создать. Возможно, логин уже существует. Обратитесь к руководителю.',uncertain:'Ответ сервера не подтверждён. Попробуйте войти с новым паролем; если не получится, обратитесь к руководителю.',server:'Серверная часть регистрации пока недоступна. Обратитесь к руководителю.',not_configured:'Серверная часть ещё не настроена.'};
     $('loginError').textContent=messages[r.data.code]||'Регистрация пока недоступна. Обратитесь к руководителю.';
-  }catch{$('loginError').textContent='Сервер не подтвердил регистрацию. Попробуйте войти с новым паролем или обратитесь к руководителю.'}
+  }catch{$('loginError').textContent='Связь с сервером прервалась. Попробуйте войти с новым паролем. Если вход не работает, повторите регистрацию по этой же ссылке — она не создаст два аккаунта.'}
   finally{button.disabled=false;$('registerBack').disabled=false;$('registerPassword').value='';$('registerConfirm').value='';}
 };
 function clearTeamView(){
