@@ -25,18 +25,45 @@ function readFileBytes(file,ms=20000){
     file.arrayBuffer().then(value=>{clearTimeout(timer);resolve(value)},error=>{clearTimeout(timer);reject(error)});
   });
 }
-// Finance is a shared-device-sensitive app. Keep only Auth tokens in tab-scoped
-// sessionStorage, never the password or financial records. Reload survives, while
-// normal tab closure ends local persistence. Fallback is memory if storage is blocked.
+// Remember authenticated sessions on trusted browsers. Persist only Supabase's
+// session and the last page, never passwords or financial records. Server Auth
+// and RLS checks still determine access. On restricted browsers use tab/memory storage.
 const FINANCE_AUTH_KEY='mhf-finance-auth-v1';
 const FINANCE_PAGE_KEY='mhf-finance-page-v1';
+const FINANCE_STORAGE_MARK='mhf-finance-persistence-v2';
 const sessionMemory=new Map();
+function availableStorage(name){
+  try{const s=window[name],probe=FINANCE_STORAGE_MARK+'-probe';s.setItem(probe,'1');s.removeItem(probe);return s;}catch{return null;}
+}
+const persistentStorage=availableStorage('localStorage');
+const tabStorage=availableStorage('sessionStorage');
+const preferredStorage=persistentStorage||tabStorage;
+// Migrate a session from the previous tab-scoped release once per browser.
+// Never restore an old tab's token after logout or overwrite a newer shared session.
+if(persistentStorage&&tabStorage){
+  try{
+    if(!persistentStorage.getItem(FINANCE_STORAGE_MARK)){
+      if(!persistentStorage.getItem(FINANCE_AUTH_KEY)){
+        for(const key of [FINANCE_AUTH_KEY,FINANCE_PAGE_KEY]){
+          const value=tabStorage.getItem(key);if(value!==null)persistentStorage.setItem(key,value);
+        }
+      }
+      persistentStorage.setItem(FINANCE_STORAGE_MARK,'1');
+    }
+    for(const key of [FINANCE_AUTH_KEY,FINANCE_PAGE_KEY])tabStorage.removeItem(key);
+  }catch{/* Next successful sign-in will store the session normally. */}
+}
 const sessionStore={
-  getItem(key){try{return window.sessionStorage.getItem(key)??sessionMemory.get(key)??null}catch{return sessionMemory.get(key)??null}},
-  setItem(key,value){try{window.sessionStorage.setItem(key,value);sessionMemory.delete(key)}catch{sessionMemory.set(key,value)}},
-  removeItem(key){sessionMemory.delete(key);try{window.sessionStorage.removeItem(key)}catch{}}
+  getItem(key){if(sessionMemory.has(key))return sessionMemory.get(key);try{return preferredStorage?.getItem(key)??null}catch{return null}},
+  setItem(key,value){try{if(!preferredStorage)throw new Error('Storage unavailable');preferredStorage.setItem(key,value);sessionMemory.delete(key)}catch{sessionMemory.set(key,value)}},
+  removeItem(key){sessionMemory.delete(key);try{preferredStorage?.removeItem(key)}catch{}}
 };
-function clearStoredSession(){sessionStore.removeItem(FINANCE_AUTH_KEY);sessionStore.removeItem(FINANCE_PAGE_KEY);}
+function clearStoredSession(){
+  sessionStore.removeItem(FINANCE_AUTH_KEY);sessionStore.removeItem(FINANCE_PAGE_KEY);
+  // Ensure a legacy tab cannot resurrect its old session by reloading.
+  try{persistentStorage?.setItem(FINANCE_STORAGE_MARK,'1');}catch{}
+  if(tabStorage&&tabStorage!==preferredStorage)for(const key of [FINANCE_AUTH_KEY,FINANCE_PAGE_KEY])try{tabStorage.removeItem(key);}catch{}
+}
 const api = window.supabase?.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {persistSession:true, storage:sessionStore, storageKey:FINANCE_AUTH_KEY, autoRefreshToken:true, detectSessionInUrl:false},
   global: {fetch: financeFetch}
@@ -51,7 +78,7 @@ showRegionLabels();
 const incomeCats=['Комиссия застройщика','Доход программы «Бонус»','Прочие доходы'];
 const expenseCats=['Маркетинг и реклама','Зарплаты и персонал','IT и технологии','Офисные расходы','Подрядчики','Продажи и развитие','Юридические услуги','Банковские расходы','Командировки','Прочие расходы'];
 const emptyState=()=>({transactions:[],deals:[],bonuses:[],documents:[],capital:0,company_name:'МАКЛЕР ХАБ'});
-let state=emptyState(), user=null, role=null, busy=false, dialogKind=null, restoringSession=false;
+let state=emptyState(), user=null, role=null, busy=false, dialogKind=null, restoringSession=false, authenticating=false;
 const money = n => (Number(n)||0).toLocaleString('ru-RU',{minimumFractionDigits:0,maximumFractionDigits:2})+' ₽';
 const today = () => {const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 const addDays=(date,days)=>{const d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10)};
@@ -127,7 +154,7 @@ function resetLocalFinance(message){
   clearStoredSession();user=null;role=null;state=emptyState();$('loginEmail').value='';render();renderDocuments();$('auditRows').textContent='';showLogin(message);
 }
 async function endFinanceSession(message){
-  let serverConfirmed=true;
+  let serverConfirmed=Boolean(api);
   try{if(api){const result=await api.auth.signOut({scope:'local'});if(result?.error)serverConfirmed=false;}}catch{serverConfirmed=false;}
   finally{resetLocalFinance(serverConfirmed?message:message+' Локальный сеанс удалён; сервер не подтвердил отзыв токена.')}
 }
@@ -144,7 +171,7 @@ async function restoreFinanceSession(){
     const actual=ensure(await api.auth.getUser());
     if(!actual?.user?.email?.toLowerCase().endsWith('@maklerhub.example'))throw new Error('TEST_EMAIL_ONLY');
     user=actual.user;await loadState();
-    if(!user||!role)throw new Error('NO_MEMBERSHIP');
+    if(!user||!role||!sessionStore.getItem(FINANCE_AUTH_KEY))throw new Error('NO_MEMBERSHIP');
     showApp(true);
   }catch(e){
     if(sessionDenied(e)||!sessionStore.getItem(FINANCE_AUTH_KEY)){
@@ -155,28 +182,33 @@ async function restoreFinanceSession(){
     }
   }finally{restoringSession=false;}
 }
-$('restoreRetry').onclick=restoreFinanceSession;
+$('restoreRetry').onclick=()=>api?restoreFinanceSession():location.reload();
 $('restoreLogout').onclick=async()=>{if(restoringSession)return;showRestore('Завершаем сеанс…',false);await endFinanceSession('Вы вышли из системы.');};
-$('loginForm').addEventListener('submit',async e=>{
-  e.preventDefault();if(!api){$('loginError').textContent='Не удалось загрузить библиотеку подключения. Обновите страницу.';return}
-  if($('loginButton').disabled||restoringSession)return;
-  $('loginButton').disabled=true;$('loginError').textContent='Подключение…';
+async function signInFinance(email,password,afterRegistration=false){
+  if(!api){showLogin('Не удалось загрузить библиотеку подключения. Обновите страницу.');return}
+  if(authenticating||restoringSession)return;
+  authenticating=true;$('loginButton').disabled=true;
+  if(afterRegistration)showRestore('Аккаунт создан. Выполняем вход…',false);
+  else $('loginError').textContent='Подключение…';
   let signedIn=false;
   try{
-    const email=$('loginEmail').value.trim();
     if(!email.toLowerCase().endsWith('@maklerhub.example'))throw new Error('TEST_EMAIL_ONLY');
-    const data=ensure(await api.auth.signInWithPassword({email,password:$('loginPassword').value}));
+    const data=ensure(await api.auth.signInWithPassword({email,password}));
     if(!data.user||!data.session)throw new Error('NO_MEMBERSHIP');
     signedIn=true;user=data.user;await loadState();
-    if(!user||!role)throw new Error('NO_MEMBERSHIP');
+    if(!user||!role||!sessionStore.getItem(FINANCE_AUTH_KEY))throw new Error('NO_MEMBERSHIP');
     $('loginPassword').value='';showApp();toast('Вход выполнен');
   }catch(e){
     if(signedIn&&!sessionDenied(e)&&sessionStore.getItem(FINANCE_AUTH_KEY)){
       user=null;role=null;state=emptyState();showRestore('Вход выполнен, но база пока не ответила. Повторите подключение без ввода пароля.',true);
     }else if(signedIn){await endFinanceSession(e.message==='NO_MEMBERSHIP'?friendly(e):'Не удалось подтвердить доступ. Войдите снова.');}
-    else{user=null;role=null;state=emptyState();showLogin(e.message==='TEST_EMAIL_ONLY'?'Для теста используйте только вымышленную учётную запись @maklerhub.example.':'Не удалось войти. Проверьте тестовый логин, пароль, доступ и подключение.');}
+    else{user=null;role=null;state=emptyState();showLogin(e.message==='TEST_EMAIL_ONLY'?'Для теста используйте только вымышленную учётную запись @maklerhub.example.':afterRegistration?'Аккаунт создан. Автоматический вход не подтверждён — войдите с новым паролем.':'Не удалось войти. Проверьте тестовый логин, пароль, доступ и подключение.');}
   }
-  finally{$('loginButton').disabled=false}
+  finally{authenticating=false;$('loginButton').disabled=false}
+}
+$('loginForm').addEventListener('submit',e=>{
+  e.preventDefault();if($('loginButton').disabled||restoringSession)return;
+  return signInFinance($('loginEmail').value.trim(),$('loginPassword').value);
 });
 async function logout(){
   if(busy){toast('Дождитесь окончания запроса');return;}
@@ -184,9 +216,24 @@ async function logout(){
   // Hide sensitive data immediately even if the network is slow.
   showRestore('Завершаем сеанс…',false);await endFinanceSession('Вы вышли из системы.');
 }
-if(api)api.auth.onAuthStateChange((event)=>{
+if(api)api.auth.onAuthStateChange((event,session)=>{
   // Supabase callbacks must remain synchronous; no Auth or Data API calls inside.
-  if(event==='SIGNED_OUT'){clearStoredSession();if(user&&!restoringSession)resetLocalFinance('Сеанс завершён. Войдите повторно.');}
+  if(event==='SIGNED_OUT'){
+    clearStoredSession();
+    if(user&&!restoringSession)resetLocalFinance('Сеанс завершён. Войдите повторно.');
+  }else if(event==='SIGNED_IN'&&session?.user?.id&&user&&session.user.id!==user.id&&!authenticating&&!restoringSession){
+    // Another tab switched accounts. Do not leave the previous account's data visible.
+    user=null;role=null;state=emptyState();clearTeamView();closeModal();closeFunding();
+    showRestore('Проверяем активную учётную запись…',false);
+    setTimeout(restoreFinanceSession,0);
+  }
+});
+// Also hide data when another tab removes its local session even if network
+// sign-out could not be confirmed. Supabase handles token refresh synchronization.
+if(persistentStorage)window.addEventListener('storage',e=>{
+  if(e.storageArea===persistentStorage&&(e.key===FINANCE_AUTH_KEY||e.key===null)&&!sessionStore.getItem(FINANCE_AUTH_KEY)&&user&&!restoringSession){
+    resetLocalFinance('Сеанс завершён в другой вкладке. Войдите повторно.');
+  }
 });
 async function refresh(){if(!user)return;await withAction(async()=>{await loadState();toast('Данные обновлены')})}
 // Apply the actual server-confirmed row rather than re-reading all five sections.
@@ -553,7 +600,7 @@ $('registerForm').onsubmit=async e=>{
     const r=await registrationFetch('POST',{token:registrationToken,email,password});
     if(r.ok&&r.data.ok===true){
       removeInviteFragment();setRegistrationMode(false);$('loginEmail').value=email;
-      $('loginError').textContent=r.data.already?'Аккаунт уже был создан. Войдите с паролем, который указали при регистрации.':'Аккаунт создан. Войдите с новым паролем.';$('loginPassword').focus();return;
+      await signInFinance(email,password,true);return;
     }
     const messages={processing:'Регистрация по этой ссылке уже выполняется. Подождите и попробуйте войти с указанным паролем. Если аккаунт ещё не появился, повторите попытку по этой же ссылке.',invite_invalid:'Ссылка недействительна, использована, отозвана или логин не совпадает. Обратитесь к руководителю.',invalid:'Проверьте логин и требования к паролю.',create_failed:'Аккаунт не удалось создать. Возможно, логин уже существует. Обратитесь к руководителю.',uncertain:'Ответ сервера не подтверждён. Попробуйте войти с новым паролем; если не получится, обратитесь к руководителю.',server:'Серверная часть регистрации пока недоступна. Обратитесь к руководителю.',not_configured:'Серверная часть ещё не настроена.'};
     $('loginError').textContent=messages[r.data.code]||'Регистрация пока недоступна. Обратитесь к руководителю.';
@@ -704,9 +751,20 @@ $('teamInvites').onclick=async e=>{
   if(isAdmin())await loadTeam();
 };
 
-render();renderDocuments();showLogin();openInvitationFromUrl();
-if(!api)$('loginError').textContent='Библиотека подключения не загрузилась. Проверьте сеть и обновите страницу.';
-else if(!registrationToken&&sessionStore.getItem(FINANCE_AUTH_KEY))restoreFinanceSession();
+render();renderDocuments();
+if(!api){
+  if(sessionStore.getItem(FINANCE_AUTH_KEY))showRestore('Сеанс сохранён. Библиотека подключения не загрузилась — повторите подключение.',true);
+  else showLogin('Библиотека подключения не загрузилась. Проверьте сеть и обновите страницу.');
+  // Keep the invitation URL intact so another load can retry.
+}else if(sessionStore.getItem(FINANCE_AUTH_KEY)){
+  // An already authenticated employee should not be sent back to registration
+  // by a bookmarked or reused invitation. A new employee uses their own browser
+  // (or a private window on a shared computer).
+  removeInviteFragment();
+  restoreFinanceSession();
+}else{
+  showLogin();openInvitationFromUrl();
+}
 // Remove the previous offline demo cache. Keep financial data out of Cache Storage.
 if('serviceWorker' in navigator)navigator.serviceWorker.getRegistrations().then(regs=>Promise.all(regs.filter(r=>new URL(r.scope).pathname===new URL('./',location.href).pathname).map(r=>r.unregister()))).catch(()=>{});
 
