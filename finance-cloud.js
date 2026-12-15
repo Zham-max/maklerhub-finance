@@ -82,10 +82,12 @@ function applyRole(){
   $('capitalInput').disabled=!isAdmin();$('companyName').disabled=!isAdmin();
 }
 function showLogin(message=''){
+  clearTeamView();
+  setRegistrationMode(false);
   $('loginScreen').classList.remove('hidden');$('appShell').classList.add('hidden');$('loginError').textContent=message;
   $('loginPassword').value='';closeModal();closeFunding();
 }
-function showApp(){$('loginScreen').classList.add('hidden');$('appShell').classList.remove('hidden')}
+function showApp(){$('loginScreen').classList.add('hidden');$('appShell').classList.remove('hidden');go('overview')}
 $('loginForm').addEventListener('submit',async e=>{
   e.preventDefault();if(!api){$('loginError').textContent='Не удалось загрузить библиотеку подключения. Обновите страницу.';return}
   if($('loginButton').disabled)return;
@@ -375,7 +377,7 @@ async function loadAudit(){
   await withAction(async()=>{const rows=ensure(await api.from('finance_audit_log').select('table_name,operation,happened_at,row_key').order('id',{ascending:false}).limit(30));$('auditRows').innerHTML=rows.map(r=>'<div class="docrow"><span>'+esc(({finance_transactions:'Операции',finance_deals:'Сделки',finance_bonuses:'Бонус',finance_settings:'Настройки',finance_documents:'Документы',finance_members:'Сотрудники'})[r.table_name]||r.table_name)+' · '+esc(({INSERT:'Создание',UPDATE:'Изменение',DELETE:'Удаление'})[r.operation])+'</span><small>'+esc(new Date(r.happened_at).toLocaleString('ru-RU'))+'</small></div>').join('')||'Нет изменений';toast('Журнал обновлён')});
 }
 function toast(t){let e=document.getElementById('toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),2400)}
-function go(page){document.querySelectorAll('.section').forEach(x=>x.classList.remove('active'));document.getElementById('page-'+page).classList.add('active');document.querySelectorAll('.navbtn').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=document.querySelector('[data-page="'+page+'"]').textContent.trim();document.getElementById('sidebar').classList.remove('open')}
+function go(page){if(page==='team'&&!isAdmin())return;document.querySelectorAll('.section').forEach(x=>x.classList.remove('active'));document.getElementById('page-'+page).classList.add('active');document.querySelectorAll('.navbtn').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=document.querySelector('[data-page="'+page+'"]').textContent.trim();document.getElementById('sidebar').classList.remove('open');if(page==='team')loadTeam()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function renderTx(type){let list=state.transactions.filter(x=>x.type===type);let q=(document.getElementById(type+'Search')?.value||'').toLowerCase();list=list.filter(x=>(x.name+' '+x.category+' '+(x.party||'')).toLowerCase().includes(q));document.getElementById(type+'Rows').innerHTML=txRows(list);if(type==='income')document.getElementById('incomeTotal').textContent=money(sum(list))}
 function render(){let ins=state.transactions.filter(x=>x.type==='income'),outs=state.transactions.filter(x=>x.type==='expense'),a=sum(ins),b=sum(outs);document.getElementById('statIncome').textContent=money(a);document.getElementById('statExpense').textContent=money(b);document.getElementById('statProfit').textContent=money(a-b);document.getElementById('statCount').textContent=state.transactions.length;document.getElementById('recentRows').innerHTML=state.transactions.slice(0,6).map(x=>'<tr><td><b>'+esc(x.name)+'</b></td><td>'+esc(x.category)+'</td><td>'+esc(x.date)+'</td><td>'+(x.type==='income'?'+':'−')+money(x.amount)+'</td><td><span class="tag">'+(x.type==='income'?'Поступление':'Учтено')+'</span></td></tr>').join('')||'<tr><td colspan="5" class="empty">Добавьте первую операцию</td></tr>';renderTx('income');renderTx('expense');document.getElementById('expAll').textContent=money(b);document.getElementById('expMarketing').textContent=money(sum(outs.filter(x=>x.category==='Маркетинг и реклама')));document.getElementById('expFixed').textContent=money(sum(outs.filter(x=>x.expense_kind==='fixed'||x.category==='Постоянные')));document.getElementById('expUnexpected').textContent=money(sum(outs.filter(x=>x.expense_kind==='unexpected'||x.category==='Непредвиденные')));let cats=[...new Set(outs.map(x=>x.category))];document.getElementById('expenseBreakdown').innerHTML=cats.length?cats.map(c=>{let v=sum(outs.filter(x=>x.category===c));return '<div style="margin:13px 0"><div style="display:flex;justify-content:space-between;margin-bottom:6px"><span>'+esc(c)+'</span><b>'+money(v)+'</b></div><div class="progress"><span style="width:'+Math.min(100,v/Math.max(1,b)*100)+'%"></span></div></div>'}).join(''):'<div class="empty">Пока нет расходов</div>';let months=[];for(let i=5;i>=0;i--){let d=new Date();d.setMonth(d.getMonth()-i);let m=d.getMonth(),y=d.getFullYear();let f=state.transactions.filter(x=>{let z=new Date(x.date+'T12:00:00');return z.getMonth()===m&&z.getFullYear()===y});months.push({label:d.toLocaleDateString('ru-RU',{month:'short'}),inc:sum(f.filter(x=>x.type==='income')),out:sum(f.filter(x=>x.type==='expense'))})}let max=Math.max(1,...months.flatMap(x=>[x.inc,x.out]));document.getElementById('chart').innerHTML=months.map(m=>'<div class="barcol"><div class="barpair"><div class="bar in" style="height:'+Math.max(3,m.inc/max*130)+'px"></div><div class="bar out" style="height:'+Math.max(3,m.out/max*130)+'px"></div></div><span class="barlabel">'+m.label+'</span></div>').join('');renderDeals();renderBonus();document.getElementById('capitalTotal').textContent=money(state.capital);document.getElementById('capitalInput').value=state.capital||'';let active=sum(state.deals.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.advance})))+sum(state.bonuses.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.amount})));document.getElementById('capitalActive').textContent=money(active);document.getElementById('capitalFree').textContent=money(state.capital-active);document.getElementById('capitalIncome').textContent=money(sum(state.deals.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.fee})))+sum(state.bonuses.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.reward}))));document.getElementById('pnl').innerHTML=[['Учтённые доходы',a],['Расходы компании',-b],['Прибыль до налога',a-b]].map((x,i)=>'<div style="display:flex;justify-content:space-between;padding:13px 0;border-bottom:1px solid var(--line);font-weight:'+(i===2?'750':'400')+'"><span>'+x[0]+'</span><b>'+money(x[1])+'</b></div>').join('');calc()}
@@ -408,7 +410,155 @@ async function testConnection(){
 }
 if($('connectionTest'))$('connectionTest').onclick=testConnection;
 
-render();renderDocuments();showLogin();
+// Invitation-only registration. Links use the fragment (not sent with normal page requests).
+const TEAM_EDGE=SUPABASE_URL+'/functions/v1/finance-register';
+const TEST_EMAIL=/^[a-z0-9][a-z0-9._+-]{0,63}@maklerhub[.]example$/;
+const INVITE_TOKEN=/^[a-f0-9]{64}$/;
+const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const roleNames={admin:'Руководитель',accountant:'Бухгалтер',employee:'Сотрудник'};
+const inviteStatuses={pending:'Ожидает регистрации',processing:'Регистрация начата',used:'Использовано',expired:'Истекло',revoked:'Отозвано'};
+let registrationToken='',teamReady=false,teamSequence=0,teamAccess=[];
+function setRegistrationMode(enabled){
+  $('loginForm').classList.toggle('hidden',enabled);
+  $('registerForm').classList.toggle('hidden',!enabled);
+  $('authHeading').textContent=enabled?'Регистрация сотрудника':'Вход в финансовую систему';
+  $('authSubtitle').textContent=enabled?'Создайте пароль для тестовой учётной записи по приглашению руководителя.':'Доступ только для приглашённых участников тестовой команды.';
+  if(!enabled){$('registerPassword').value='';$('registerConfirm').value='';$('registerEmail').value='';}
+}
+function removeInviteFragment(){
+  registrationToken='';
+  if(location.hash.startsWith('#invite=')){const u=new URL(location.href);u.hash='';history.replaceState(null,'',u);}
+}
+function openInvitationFromUrl(){
+  if(!location.hash.startsWith('#invite='))return;
+  const token=location.hash.slice(8);
+  if(!INVITE_TOKEN.test(token)){removeInviteFragment();$('loginError').textContent='Ссылка приглашения некорректна. Попросите руководителя создать новую.';return;}
+  registrationToken=token;setRegistrationMode(true);
+}
+$('registerBack').onclick=()=>{if($('registerButton').disabled)return;removeInviteFragment();setRegistrationMode(false);$('loginError').textContent='';};
+async function registrationFetch(method,body,ms=75000){
+  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),ms);
+  try{
+    const response=await fetch(TEAM_EDGE,{method,headers:{apikey:SUPABASE_PUBLISHABLE_KEY,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',referrerPolicy:'no-referrer',signal:controller.signal});
+    let data={};try{data=await response.json()}catch{}
+    return {ok:response.ok,status:response.status,data};
+  }finally{clearTimeout(timer)}
+}
+$('registerForm').onsubmit=async e=>{
+  e.preventDefault();
+  const button=$('registerButton');if(button.disabled||!INVITE_TOKEN.test(registrationToken))return;
+  const email=$('registerEmail').value.trim().toLowerCase(),password=$('registerPassword').value;
+  if(!TEST_EMAIL.test(email)){$('loginError').textContent='Введите тестовый логин в домене @maklerhub.example, указанный в приглашении.';return}
+  if(password!==$('registerConfirm').value){$('loginError').textContent='Пароли не совпадают.';return}
+  if(password.length<12||new TextEncoder().encode(password).length>72||!password.trim()){$('loginError').textContent='Пароль должен содержать от 12 символов и не более 72 байт.';return}
+  button.disabled=true;$('registerBack').disabled=true;$('loginError').textContent='Создаём аккаунт…';
+  try{
+    const r=await registrationFetch('POST',{token:registrationToken,email,password});
+    if(r.ok&&r.data.ok===true){
+      removeInviteFragment();setRegistrationMode(false);$('loginEmail').value=email;
+      $('loginError').textContent='Аккаунт создан. Войдите с новым паролем.';$('loginPassword').focus();return;
+    }
+    const messages={invite_invalid:'Ссылка недействительна, использована, отозвана или логин не совпадает. Обратитесь к руководителю.',invalid:'Проверьте логин и требования к паролю.',create_failed:'Аккаунт не удалось создать. Возможно, логин уже существует. Обратитесь к руководителю.',uncertain:'Ответ сервера не подтверждён. Попробуйте войти с новым паролем; если не получится, обратитесь к руководителю.',server:'Серверная часть регистрации пока недоступна. Обратитесь к руководителю.',not_configured:'Серверная часть ещё не настроена.'};
+    $('loginError').textContent=messages[r.data.code]||'Регистрация пока недоступна. Обратитесь к руководителю.';
+  }catch{$('loginError').textContent='Сервер не подтвердил регистрацию. Попробуйте войти с новым паролем или обратитесь к руководителю.'}
+  finally{button.disabled=false;$('registerBack').disabled=false;$('registerPassword').value='';$('registerConfirm').value='';}
+};
+function clearTeamView(){
+  ++teamSequence;teamReady=false;teamAccess=[];
+  $('teamMembers').replaceChildren();$('teamInvites').replaceChildren();
+  $('inviteLink').value='';$('inviteLinkBox').classList.add('hidden');$('inviteLinkInfo').textContent='';
+  $('inviteMessage').textContent='';$('inviteEmail').value='';$('inviteCreate').disabled=true;
+  $('teamWarning').classList.add('hidden');$('teamRefresh').disabled=false;
+}
+function dateTime(value){try{return value?new Date(value).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}):'—'}catch{return '—'}}
+function renderTeam(data){
+  const members=Array.isArray(data?.members)?data.members:[],invites=Array.isArray(data?.invites)?data.invites:[];
+  teamAccess=members;
+  $('teamMembers').innerHTML=members.filter(x=>UUID.test(x.user_id)).map(x=>{
+    const admin=x.role==='admin';
+    const roles='<select class="member-role" aria-label="Роль"><option value="accountant"'+(x.role==='accountant'?' selected':'')+'>Бухгалтер</option><option value="employee"'+(x.role==='employee'?' selected':'')+'>Сотрудник</option></select>';
+    const active='<select class="member-active" aria-label="Доступ"><option value="true"'+(x.active?' selected':'')+'>Активен</option><option value="false"'+(!x.active?' selected':'')+'>Заблокирован</option></select>';
+    return '<tr data-member="'+esc(x.user_id)+'"><td><b>'+esc(x.email||x.user_id)+'</b></td><td>'+(admin?'Руководитель':roles)+'</td><td>'+(admin?'<span class="tag">'+(x.active?'Активен':'Заблокирован')+'</span>':active)+'</td><td>'+(admin?'—':'<button class="btn" type="button" data-save-member>Сохранить</button>')+'</td></tr>';
+  }).join('')||'<tr><td colspan="4" class="empty">Учётных записей нет</td></tr>';
+  $('teamInvites').innerHTML=invites.filter(x=>UUID.test(x.id)).map(x=>'<tr><td>'+esc(x.email)+'</td><td>'+esc(roleNames[x.role]||x.role)+'</td><td>'+esc(dateTime(x.expires_at))+'</td><td><span class="tag '+(['revoked','expired'].includes(x.status)?'red':x.status==='processing'?'warn':'')+'">'+esc(inviteStatuses[x.status]||x.status)+'</span></td><td>'+(['pending','processing','expired'].includes(x.status)?'<button type="button" class="btn" data-revoke-invite="'+esc(x.id)+'">Отозвать</button>':'—')+'</td></tr>').join('')||'<tr><td colspan="5" class="empty">Приглашений пока нет</td></tr>';
+}
+function setTeamWarning(message){
+  $('teamWarning').textContent=message;$('teamWarning').classList.toggle('hidden',!message);
+}
+async function loadTeam(){
+  if(!isAdmin()||!user)return;
+  const sequence=++teamSequence,uid=user.id;teamReady=false;$('inviteCreate').disabled=true;$('teamRefresh').disabled=true;
+  setTeamWarning('Проверяем доступность регистрации…');
+  const current=()=>sequence===teamSequence&&user?.id===uid&&isAdmin();
+  try{
+    const [team,edge]=await Promise.all([api.rpc('finance_team_list'),registrationFetch('GET',null,10000).catch(()=>({ok:false,data:{}}))]);
+    if(!current())return;
+    if(team.error){
+      $('teamMembers').innerHTML='<tr><td colspan="4" class="empty">Список пока недоступен</td></tr>';
+      $('teamInvites').innerHTML='<tr><td colspan="5" class="empty">Приглашения пока недоступны</td></tr>';
+      setTeamWarning(team.error.code==='42501'?'Нет прав на управление командой.':'Серверный модуль команды ещё не установлен или недоступен. Действующий вход в систему продолжает работать.');
+      return;
+    }
+    renderTeam(team.data);
+    teamReady=edge.ok&&edge.data.ready===true;
+    setTeamWarning(teamReady?'':'Регистрация ещё не подключена: серверная функция недоступна. Управление существующими сотрудниками доступно.');
+    $('inviteCreate').disabled=!teamReady;
+  }catch{if(current())setTeamWarning('Не удалось получить список команды. Проверьте соединение.')}
+  finally{if(current())$('teamRefresh').disabled=false;}
+}
+$('teamRefresh').onclick=loadTeam;
+$('inviteForm').onsubmit=async e=>{
+  e.preventDefault();
+  if(!isAdmin()||!teamReady||busy)return;
+  const email=$('inviteEmail').value.trim().toLowerCase(),role=$('inviteRole').value;
+  if(!TEST_EMAIL.test(email)){$('inviteMessage').textContent='Используйте вымышленный логин @maklerhub.example.';return}
+  if(!['accountant','employee'].includes(role))return;
+  $('inviteCreate').disabled=true;$('inviteMessage').textContent='Создаём приглашение…';
+  await withAction(async()=>{
+    const r=await api.rpc('finance_team_issue',{p_email:email,p_role:role});
+    if(r.error){$('inviteMessage').textContent=r.error.code==='23505'?'Этот логин уже зарегистрирован или для него существует действующее приглашение.':'Не удалось создать приглашение. Проверьте доступ и соединение.';return;}
+    const invite=r.data;
+    if(!INVITE_TOKEN.test(invite?.token||''))throw new Error('Invitation token missing');
+    $('inviteLink').value='https://finance.maklerhub.ru/#invite='+invite.token;
+    $('inviteLinkInfo').textContent='Логин: '+invite.email+' · '+roleNames[invite.role]+' · до '+dateTime(invite.expires_at);
+    $('inviteLinkBox').classList.remove('hidden');$('inviteMessage').textContent='Приглашение создано.';
+    $('inviteEmail').value='';toast('Приглашение создано');
+  });
+  if(isAdmin())await loadTeam();
+};
+$('inviteCopy').onclick=async()=>{
+  const value=$('inviteLink').value;if(!value||!isAdmin())return;
+  try{await navigator.clipboard.writeText(value);toast('Ссылка скопирована')}catch{$('inviteLink').focus();$('inviteLink').select();toast('Выделена ссылка — скопируйте её вручную')}
+};
+$('teamMembers').onclick=async e=>{
+  const button=e.target.closest('[data-save-member]');if(!button||!isAdmin()||busy)return;
+  const row=button.closest('[data-member]'),id=row?.dataset.member;
+  if(!UUID.test(id||''))return;
+  const prev=teamAccess.find(x=>x.user_id===id);
+  if(!prev||prev.role==='admin')return;
+  const role=row.querySelector('.member-role').value,active=row.querySelector('.member-active').value==='true';
+  if(!active&&prev.active&&!confirm('Заблокировать доступ этого сотрудника к финансовой системе?'))return;
+  button.disabled=true;
+  await withAction(async()=>{
+    const saved=ensure(await api.rpc('finance_team_update_member',{p_user_id:id,p_role:role,p_active:active}));
+    if(saved!==true)throw new Error('Member not updated');
+    toast('Доступ сотрудника обновлён');
+  });
+  if(isAdmin())await loadTeam();
+};
+$('teamInvites').onclick=async e=>{
+  const button=e.target.closest('[data-revoke-invite]');if(!button||!isAdmin()||busy)return;
+  const id=button.dataset.revokeInvite;if(!UUID.test(id||'')||!confirm('Отозвать приглашение? Ссылка перестанет работать.'))return;
+  button.disabled=true;
+  await withAction(async()=>{
+    const ok=ensure(await api.rpc('finance_team_revoke',{p_id:id}));if(ok!==true)throw new Error('Invitation not revoked');
+    // Hide any link after revocation to avoid forwarding a stale link.
+    $('inviteLink').value='';$('inviteLinkBox').classList.add('hidden');toast('Приглашение отозвано');
+  });
+  if(isAdmin())await loadTeam();
+};
+
+render();renderDocuments();showLogin();openInvitationFromUrl();
 if(!api)$('loginError').textContent='Библиотека подключения не загрузилась. Проверьте сеть и обновите страницу.';
 // Remove the previous offline demo cache. Keep financial data out of Cache Storage.
 if('serviceWorker' in navigator)navigator.serviceWorker.getRegistrations().then(regs=>Promise.all(regs.filter(r=>new URL(r.scope).pathname===new URL('./',location.href).pathname).map(r=>r.unregister()))).catch(()=>{});
