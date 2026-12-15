@@ -102,10 +102,15 @@ const newest=rows=>rows.sort((a,b)=>String(b.created_at||'').localeCompare(Strin
 async function loadState(){
   if(!user)throw new Error('NO_MEMBERSHIP');
   const uid=user.id;
-  const member=ensure(await api.from('finance_members').select('role,active').eq('user_id',uid).maybeSingle());
+  // All five data tables have active-member RLS. Fetch them in parallel
+  // with the membership check, but never publish records before it succeeds.
+  const memberRequest=api.from('finance_members').select('role,active').eq('user_id',uid).maybeSingle();
+  const dataRequest=Promise.all([all('finance_transactions'),all('finance_deals'),all('finance_bonuses'),all('finance_documents'),api.from('finance_settings').select('capital,company_name').eq('id',1).single().then(ensure)]).then(value=>({value}),error=>({error}));
+  const member=ensure(await memberRequest);
   if(!member?.active||!['admin','accountant','employee'].includes(member.role))throw new Error('NO_MEMBERSHIP');
-  const [tx,ds,bs,docs,settings]=await Promise.all([all('finance_transactions'),all('finance_deals'),all('finance_bonuses'),all('finance_documents'),api.from('finance_settings').select('capital,company_name').eq('id',1).single().then(ensure)]);
-  if(user?.id!==uid)return;
+  const result=await dataRequest;if(result.error)throw result.error;
+  const [tx,ds,bs,docs,settings]=result.value;
+  if(user?.id!==uid||!sessionStore.getItem(FINANCE_AUTH_KEY))return;
   role=member.role;
   const num=(o,keys)=>{for(const k of keys)if(o[k]!=null)o[k]=Number(o[k]);return o};
   state={transactions:newest(tx.map(o=>num(o,['amount']))),deals:newest(ds.map(o=>num(o,['advance','fee','expected','property_price','fee_rate']))),bonuses:newest(bs.map(o=>num(o,['amount','rate','reward']))),documents:newest(docs),capital:Number(settings.capital),company_name:settings.company_name};
@@ -120,8 +125,35 @@ function applyRole(){
   document.querySelectorAll('[data-admin]').forEach(el=>el.classList.toggle('hidden',!isAdmin()));
   $('capitalInput').disabled=!isAdmin();$('companyName').disabled=!isAdmin();
 }
+let startupTimer=null;
+function clearStartup(){
+  clearTimeout(startupTimer);startupTimer=null;
+  document.documentElement.classList.remove('finance-boot');
+  $('startupPanel').classList.add('hidden');
+  $('appShell').classList.remove('opening');
+  $('sidebar').inert=false;$('refreshBtn').disabled=false;$('logoutBtn').disabled=false;$('menuBtn').disabled=false;
+}
+function showStartup(message='Подключаемся к базе…',failed=false){
+  clearTimeout(startupTimer);startupTimer=null;
+  // Only the empty application frame is visible until Auth and membership
+  // are verified. Never show cached records, financial zeroes or active controls.
+  $('appShell').classList.add('opening');$('appShell').classList.remove('hidden');
+  $('loginScreen').classList.add('hidden');$('restorePanel').classList.add('hidden');
+  $('startupPanel').classList.remove('hidden');$('startupStatus').textContent=message;
+  $('startupSkeleton').classList.toggle('hidden',failed);$('startupNotice').classList.toggle('hidden',!failed);$('startupActions').classList.toggle('hidden',!failed);
+  $('startupLogout').classList.toggle('hidden',!failed);
+  $('sidebar').inert=true;$('refreshBtn').disabled=true;$('logoutBtn').disabled=true;$('menuBtn').disabled=true;
+  $('roleLabel').textContent='';$('syncStatus').textContent=failed?'● Нет связи':'● Подключение';
+  $('crumb').textContent='Finance';closeModal();closeFunding();
+  document.documentElement.classList.remove('finance-boot');
+  if(!failed)startupTimer=setTimeout(()=>{
+    if(!restoringSession||!$('appShell').classList.contains('opening'))return;
+    $('startupStatus').textContent='Сеть отвечает медленнее обычного. Вход сохранён; продолжаем подключение. Можно повторить.';
+    $('startupNotice').classList.remove('hidden');$('startupActions').classList.remove('hidden');$('startupLogout').classList.add('hidden');
+  },7000);
+}
 function showLogin(message=''){
-  clearTeamView();setRegistrationMode(false);
+  clearStartup();clearTeamView();setRegistrationMode(false);
   $('restorePanel').classList.add('hidden');
   $('loginScreen').classList.remove('hidden');$('appShell').classList.add('hidden');$('loginError').textContent=message;
   $('loginPassword').value='';closeModal();closeFunding();
@@ -134,11 +166,11 @@ function savedPage(){
 }
 function showApp(restorePage=false){
   if(!user||!role)return;
-  $('restorePanel').classList.add('hidden');$('loginScreen').classList.add('hidden');$('appShell').classList.remove('hidden');
+  clearStartup();$('restorePanel').classList.add('hidden');$('loginScreen').classList.add('hidden');$('appShell').classList.remove('hidden');
   go(restorePage?savedPage():'overview');
 }
 function showRestore(message,canRetry){
-  $('loginScreen').classList.remove('hidden');$('appShell').classList.add('hidden');
+  clearStartup();$('loginScreen').classList.remove('hidden');$('appShell').classList.add('hidden');
   $('loginForm').classList.add('hidden');$('registerForm').classList.add('hidden');$('restorePanel').classList.remove('hidden');
   $('authHeading').textContent='Восстановление сеанса';
   $('authSubtitle').textContent='Проверяем сохранённый вход и актуальные права доступа.';
@@ -162,15 +194,15 @@ async function restoreFinanceSession(){
   if(restoringSession||registrationToken||!api)return;
   if(!sessionStore.getItem(FINANCE_AUTH_KEY)){showLogin();return;}
   restoringSession=true;
-  showRestore('Восстанавливаем вход…',false);
+  showStartup('Подключаемся к базе…');
   try{
-    const result=await api.auth.getSession();if(result.error)throw result.error;
-    if(!result.data?.session){resetLocalFinance('Сеанс завершён. Войдите повторно.');return;}
-    // Do not trust browser-stored user metadata or roles. Get current Auth identity
-    // from the server, then check active membership and fetch records under RLS.
+    // getUser verifies the saved session directly with Auth; a separate
+    // getSession call is redundant and can queue behind the refresh lock.
     const actual=ensure(await api.auth.getUser());
     if(!actual?.user?.email?.toLowerCase().endsWith('@maklerhub.example'))throw new Error('TEST_EMAIL_ONLY');
-    user=actual.user;await loadState();
+    user=actual.user;
+    $('startupStatus').textContent='Загружаем данные финансовой системы…';
+    await loadState();
     if(!user||!role||!sessionStore.getItem(FINANCE_AUTH_KEY))throw new Error('NO_MEMBERSHIP');
     showApp(true);
   }catch(e){
@@ -178,10 +210,12 @@ async function restoreFinanceSession(){
       await endFinanceSession(e?.message==='NO_MEMBERSHIP'?'Учётная запись заблокирована или не имеет доступа.':'Сеанс завершён. Войдите повторно.');
     }else{
       user=null;role=null;state=emptyState();
-      showRestore('Не удалось подтвердить связь с базой. Сеанс сохранён — попробуйте ещё раз.',true);
+      showStartup('Не удалось подключиться к базе. Вход сохранён — повторите подключение.',true);
     }
   }finally{restoringSession=false;}
 }
+$('startupRetry').onclick=()=>restoringSession||!api?location.reload():restoreFinanceSession();
+$('startupLogout').onclick=async()=>{if(restoringSession)return;showRestore('Завершаем сеанс…',false);await endFinanceSession('Вы вышли из системы.');};
 $('restoreRetry').onclick=()=>api?restoreFinanceSession():location.reload();
 $('restoreLogout').onclick=async()=>{if(restoringSession)return;showRestore('Завершаем сеанс…',false);await endFinanceSession('Вы вышли из системы.');};
 async function signInFinance(email,password,afterRegistration=false){
@@ -224,7 +258,7 @@ if(api)api.auth.onAuthStateChange((event,session)=>{
   }else if(event==='SIGNED_IN'&&session?.user?.id&&user&&session.user.id!==user.id&&!authenticating&&!restoringSession){
     // Another tab switched accounts. Do not leave the previous account's data visible.
     user=null;role=null;state=emptyState();clearTeamView();closeModal();closeFunding();
-    showRestore('Проверяем активную учётную запись…',false);
+    showStartup('Проверяем активную учётную запись…');
     setTimeout(restoreFinanceSession,0);
   }
 });
@@ -753,7 +787,7 @@ $('teamInvites').onclick=async e=>{
 
 render();renderDocuments();
 if(!api){
-  if(sessionStore.getItem(FINANCE_AUTH_KEY))showRestore('Сеанс сохранён. Библиотека подключения не загрузилась — повторите подключение.',true);
+  if(sessionStore.getItem(FINANCE_AUTH_KEY))showStartup('Вход сохранён. Библиотека подключения не загрузилась — повторите подключение.',true);
   else showLogin('Библиотека подключения не загрузилась. Проверьте сеть и обновите страницу.');
   // Keep the invitation URL intact so another load can retry.
 }else if(sessionStore.getItem(FINANCE_AUTH_KEY)){
