@@ -136,7 +136,7 @@ function clearStartup(){
   $('sidebar').inert=false;$('refreshBtn').disabled=false;$('logoutBtn').disabled=false;$('menuBtn').disabled=false;
 }
 function showStartup(message='Подключаемся к базе…',failed=false){
-  closeFinanceEditor();closeDocPreview();if($('relinkDialog').open)$('relinkDialog').close();
+  closeFinanceEditor();closeDocPreview();closeInlineDocs(true);if($('relinkDialog').open)$('relinkDialog').close();
   clearTimeout(startupTimer);startupTimer=null;
   // Only the empty application frame is visible until Auth and membership
   // are verified. Never show cached records, financial zeroes or active controls.
@@ -156,7 +156,7 @@ function showStartup(message='Подключаемся к базе…',failed=fa
   },7000);
 }
 function showLogin(message=''){
-  closeFinanceEditor();closeDocPreview();if($('relinkDialog').open)$('relinkDialog').close();$('docFilter').value='all';$('docLink').value='';
+  closeFinanceEditor();closeDocPreview();closeInlineDocs(true);if($('relinkDialog').open)$('relinkDialog').close();$('docFilter').value='all';$('docLink').value='';
   clearStartup();clearTeamView();setRegistrationMode(false);
   $('restorePanel').classList.add('hidden');
   $('loginScreen').classList.remove('hidden');$('appShell').classList.add('hidden');$('loginError').textContent=message;
@@ -174,7 +174,7 @@ function showApp(restorePage=false){
   go(restorePage?savedPage():'overview');
 }
 function showRestore(message,canRetry){
-  closeFinanceEditor();closeDocPreview();if($('relinkDialog').open)$('relinkDialog').close();
+  closeFinanceEditor();closeDocPreview();closeInlineDocs(true);if($('relinkDialog').open)$('relinkDialog').close();
   clearStartup();$('loginScreen').classList.remove('hidden');$('appShell').classList.add('hidden');
   $('loginForm').classList.add('hidden');$('registerForm').classList.add('hidden');$('restorePanel').classList.remove('hidden');
   $('authHeading').textContent='Восстановление сеанса';
@@ -479,15 +479,39 @@ function docCell(kind,id){
   const count=linkedDocs(kind,id).length;
   return '<button type="button" class="doc-pill '+(count?'has-doc':'')+'" onclick="openLinkedDocs(\''+kind+'\',\''+esc(id)+'\')" title="Документы этой записи">'+(count?'▣ '+count+' '+(count===1?'файл':count>=2&&count<=4?'файла':'файлов'):canWrite()?'＋ Прикрепить':'Нет файлов')+'</button>';
 }
+let inlineDocKey='',inlineUploadLocked=false;
+function setInlineUploadLocked(locked){
+  inlineUploadLocked=locked;$('inlineDocClose').disabled=locked;$('inlineFileInput').disabled=locked;
+}
+function closeInlineDocs(force=false){
+  if(inlineUploadLocked&&!force)return;
+  if(force&&inlineUploadLocked&&activeUploadXhr)activeUploadXhr.abort();
+  if($('inlineDocsDialog').open)$('inlineDocsDialog').close();
+  inlineDocKey='';$('inlineFileInput').value='';$('inlineFileList').replaceChildren();$('inlineDocLink').textContent='';
+}
+$('inlineDocClose').onclick=()=>closeInlineDocs();
+$('inlineDocsDialog').addEventListener('cancel',e=>{e.preventDefault();closeInlineDocs()});
+function renderInlineDocs(){
+  if(!$('inlineDocsDialog').open||!inlineDocKey)return;
+  const v=getRecord(inlineDocKey);
+  if(!v){closeInlineDocs(true);return}
+  $('inlineDocLink').textContent=recordLabel(v.kind,v.record);
+  $('inlineUploadForm').classList.toggle('hidden',!canWrite());
+  const documents=linkedDocs(v.kind,v.id);
+  $('inlineDocCount').textContent='Прикреплённые документы · '+documents.length;
+  $('inlineFileList').innerHTML=documents.map(d=>'<article class="document-item"><div class="doc-file-icon">'+(d.mime_type==='application/pdf'?'PDF':'IMG')+'</div><div class="doc-meta"><button type="button" class="doc-title" onclick="openDocPreview(\''+esc(d.id)+'\')">'+esc(d.original_name)+'</button><div class="statnote">'+Math.max(1,Math.round(d.size_bytes/1024))+' КБ</div></div><div class="doc-buttons"><button type="button" class="btn" onclick="openDocPreview(\''+esc(d.id)+'\')">Открыть</button><button type="button" class="btn" onclick="downloadDoc(\''+esc(d.id)+'\')">Скачать</button></div></article>').join('')||'<div class="empty">У этой записи пока нет документов</div>';
+}
 function openLinkedDocs(kind,id){
-  if(!user||!getRecord(kind+':'+id))return;
-  go('documents');renderDocuments();
-  $('docFilter').value=kind+':'+id;$('docLink').value=kind+':'+id;renderDocuments();
-  $('page-documents').scrollIntoView({behavior:'smooth',block:'start'});
+  const key=kind+':'+id;
+  if(!user||!getRecord(key))return;
+  if(busy||inlineUploadLocked)return toast('Дождитесь завершения текущего запроса');
+  inlineDocKey=key;$('inlineFileInput').value='';uploadProgress(0,false,'inlineUploadProgress');uploadStatus('Выберите тестовые файлы.',false,'inlineUploadStatus');
+  if(!$('inlineDocsDialog').open)$('inlineDocsDialog').showModal();
+  renderInlineDocs();
 }
 function openLinkedRecord(key){
   const v=getRecord(key);if(!v||!user)return;
-  closeDocPreview();
+  closeDocPreview();closeInlineDocs();
   go(v.kind==='transaction'?(v.record.type==='income'?'income':'expenses'):v.kind==='deal'?'deals':'bonus');
   // Existing search filters must not hide the selected transaction.
   if(v.kind==='transaction'){const search=$(v.record.type+'Search');if(search)search.value='';renderTx(v.record.type)}
@@ -507,6 +531,7 @@ function renderDocuments(){
     const details=key&&getRecord(key)?'<button class="doc-record-link" onclick="openLinkedRecord(\''+esc(key)+'\')">'+esc(title)+' →</button>':'<span class="statnote">'+esc(title)+'</span>';
     return '<article class="document-item"><div class="doc-file-icon">'+(d.mime_type==='application/pdf'?'PDF':'IMG')+'</div><div class="doc-meta"><button class="doc-title" onclick="openDocPreview(\''+esc(d.id)+'\')">'+esc(d.original_name)+'</button><div class="statnote">'+Math.round(d.size_bytes/1024)+' КБ · '+esc(new Date(d.created_at).toLocaleDateString('ru-RU'))+'</div><div class="doc-relation"><span class="doc-relation-label">Привязка</span>'+details+'</div></div><div class="doc-buttons"><button class="btn primary" onclick="openDocPreview(\''+esc(d.id)+'\')">Открыть</button><button class="btn" onclick="downloadDoc(\''+esc(d.id)+'\')">Скачать</button>'+(canWrite()?'<button class="btn" onclick="openRelink(\''+esc(d.id)+'\')">Изменить связь</button>':'')+(isAdmin()?'<button class="iconbtn" title="Удалить" onclick="deleteDoc(\''+esc(d.id)+'\')">⌫</button>':'')+'</div></article>';
   }).join('')||'<div class="empty">'+(key==='all'?'Документов пока нет':'К этой записи пока нет документов')+'</div>';
+  renderInlineDocs();
 }
 $('docFilter').onchange=()=>{
   const value=$('docFilter').value;if(getRecord(value))$('docLink').value=value;
@@ -564,25 +589,25 @@ async function openDocPreview(id){
   }catch(e){if(request===previewSequence)$('previewStatus').textContent='Не удалось открыть файл. Проверьте подключение или попробуйте скачать.'}
 }
 const allowedFiles={'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
-function uploadStatus(text,isError=false){
-  const el=$('uploadStatus');if(el){el.textContent=text;el.style.color=isError?'var(--red)':'var(--muted)';}
+function uploadStatus(text,isError=false,statusId='uploadStatus'){
+  const el=$(statusId);if(el){el.textContent=text;el.style.color=isError?'var(--red)':'var(--muted)';}
 }
 // Standard Storage REST upload with actual transmitted-byte progress.
 // Slow connections get 3 minutes per object; small finance mutations keep their 45s timeout.
 let activeUploadXhr=null;
-function uploadProgress(value,visible=true){
-  const bar=$('uploadProgress');if(!bar)return;
+function uploadProgress(value,visible=true,progressId='uploadProgress'){
+  const bar=$(progressId);if(!bar)return;
   bar.classList.toggle('hidden',!visible);
   if(value===null)bar.removeAttribute('value');else bar.value=Math.max(0,Math.min(100,value));
 }
-async function uploadWithProgress(objectPath,bytes,mime,onProgress){
+async function uploadWithProgress(objectPath,bytes,mime,onProgress,cancelId='cancelUpload'){
   const session=ensure(await api.auth.getSession())?.session;
   if(!session?.access_token)throw new Error('Нет активной сессии.');
   const path=objectPath.split('/').map(encodeURIComponent).join('/');
   const endpoint=SUPABASE_URL+'/storage/v1/object/finance-documents/'+path;
   return new Promise((resolve,reject)=>{
     const xhr=new XMLHttpRequest();
-    const cancelBtn=$('cancelUpload');
+    const cancelBtn=$(cancelId);
     activeUploadXhr=xhr;cancelBtn?.classList.remove('hidden');
     function finish(){if(activeUploadXhr===xhr){activeUploadXhr=null;cancelBtn?.classList.add('hidden');}}
     function fail(code,message){finish();const error=new Error(message);error.code=code;error.statusCode=xhr.status||undefined;reject(error)}
@@ -609,7 +634,7 @@ async function uploadWithProgress(objectPath,bytes,mime,onProgress){
     }catch(error){finish();reject(error)}
   });
 }
-if($('cancelUpload'))$('cancelUpload').onclick=()=>{if(activeUploadXhr)activeUploadXhr.abort()};
+for(const id of ['cancelUpload','inlineCancelUpload'])$(id).onclick=()=>{if(activeUploadXhr)activeUploadXhr.abort()};
 async function verifyFile(file){
   if(file.size<1)throw new Error('Файл пустой.');
   if(file.size>10485760)throw new Error('Размер файла превышает 10 МБ.');
@@ -638,18 +663,27 @@ function uploadErrorDetails(error){
   if(code==='409'||code==='23505')return 'Запись уже существует'+(code?' · '+code:'');
   return 'Запрос отклонён или сеть недоступна'+(code?' · '+code:'');
 }
-$('fileInput').onchange=()=>{
-  const files=[...$('fileInput').files];uploadProgress(0,false);uploadStatus(files.length?'Выбрано файлов: '+files.length+' · '+(files.reduce((sum,f)=>sum+f.size,0)/1048576).toFixed(2)+' МБ. Нажмите «Загрузить в базу».':'Файл не выбран.');
-};
-$('uploadDocs').onclick=async()=>{
-  if(!canWrite())return;
-  if(busy){uploadStatus('Дождитесь окончания текущего запроса.');return}
-  const files=[...$('fileInput').files];if(!files.length){uploadStatus('Сначала выберите тестовый файл.',true);return}
-  const selectedLink=$('docLink').value,selectedRecord=getRecord(selectedLink);
-  if(selectedLink&&!selectedRecord){uploadStatus('Выбранная запись не найдена. Обновите данные.',true);return}
+const uploadUi={archive:{input:'fileInput',button:'uploadDocs',status:'uploadStatus',progress:'uploadProgress',cancel:'cancelUpload'},inline:{input:'inlineFileInput',button:'inlineUploadDocs',status:'inlineUploadStatus',progress:'inlineUploadProgress',cancel:'inlineCancelUpload'}};
+let documentUploadRunning=false;
+function onDocumentFilesChanged(ui){
+  const files=[...$(ui.input).files];uploadProgress(0,false,ui.progress);uploadStatus(files.length?'Выбрано файлов: '+files.length+' · '+(files.reduce((sum,f)=>sum+f.size,0)/1048576).toFixed(2)+' МБ. Нажмите «Загрузить».':'Файл не выбран.',false,ui.status);
+}
+for(const mode of Object.keys(uploadUi))$(uploadUi[mode].input).onchange=()=>onDocumentFilesChanged(uploadUi[mode]);
+$('uploadDocs').onclick=()=>runDocumentUpload('archive',$('docLink').value);
+$('inlineUploadDocs').onclick=()=>runDocumentUpload('inline',inlineDocKey);
+async function runDocumentUpload(mode,selectedLink){
+  if(!canWrite()||!user)return;
+  const ui=uploadUi[mode],inline=mode==='inline',input=$(ui.input),btn=$(ui.button);
+  const status=(text,error=false)=>uploadStatus(text,error,ui.status),progress=(value,visible=true)=>uploadProgress(value,visible,ui.progress);
+  if(busy||documentUploadRunning){status('Дождитесь окончания текущего запроса.');return}
+  const files=[...input.files];if(!files.length){status('Сначала выберите тестовый файл.',true);return}
+  const selectedRecord=getRecord(selectedLink);
+  if((selectedLink||inline)&&!selectedRecord){status('Выбранная запись не найдена. Обновите данные.',true);return}
   const link=selectedRecord?{[selectedRecord.kind+'_id']:selectedRecord.id}:{};
-  const btn=$('uploadDocs');btn.disabled=true;btn.textContent='Проверка…';
-  let done=0, transferBytes=0, transferMs=0, stage='Проверка формата';uploadProgress(null);uploadStatus('Проверяем размер и формат файла…');
+  const uid=user.id;documentUploadRunning=true;
+  if(inline)setInlineUploadLocked(true);else input.disabled=true;
+  btn.disabled=true;btn.textContent='Проверка…';
+  let done=0, transferBytes=0, transferMs=0, stage='Проверка формата';progress(null);status('Проверяем размер и формат файла…');
   try{
     const checked=[];
     for(const file of files)checked.push({file,mime:await verifyFile(file)});
@@ -657,21 +691,23 @@ $('uploadDocs').onclick=async()=>{
       const bucket=api.storage.from('finance-documents');
       try{
         for(const {file,mime} of checked){
+          if(user?.id!==uid||!canWrite())throw Error('NO_MEMBERSHIP');
           stage='Загрузка в Storage';btn.textContent='Загрузка '+(done+1)+' из '+files.length+'…';
-          uploadStatus(stage+' · '+(done+1)+' из '+files.length);
-          const id=crypto.randomUUID(),object_path=user.id+'/'+id+'.'+allowedFiles[mime];
+          status(stage+' · '+(done+1)+' из '+files.length);
+          const id=crypto.randomUUID(),object_path=uid+'/'+id+'.'+allowedFiles[mime];
           // Send raw bytes with explicit MIME, avoiding multipart filename/encoding issues.
           stage='Чтение файла';const bytes=await readFileBytes(file);stage='Загрузка в Storage';
-          uploadProgress(0);const started=Date.now();
+          progress(0);const started=Date.now();
           await uploadWithProgress(object_path,bytes,mime,(sent,total)=>{
-            const p=Math.min(100,Math.round(sent*100/total));uploadProgress(p);
+            const p=Math.min(100,Math.round(sent*100/total));progress(p);
             const elapsed=Math.round((Date.now()-started)/1000);
-            uploadStatus('Файл '+(done+1)+' из '+files.length+' · '+p+'% · '+(sent/1048576).toFixed(2)+' / '+(total/1048576).toFixed(2)+' МБ · '+elapsed+' сек.'+(p===100?' · ждём подтверждения сервера':' передано'));
-          });
+            status('Файл '+(done+1)+' из '+files.length+' · '+p+'% · '+(sent/1048576).toFixed(2)+' / '+(total/1048576).toFixed(2)+' МБ · '+elapsed+' сек.'+(p===100?' · ждём подтверждения сервера':' передано'));
+          },ui.cancel);
           const confirmedMs=Math.max(1,Date.now()-started);
-          uploadProgress(100);uploadStatus('Файл передан. Сохраняем карточку документа…');
+          progress(100);status('Файл передан. Сохраняем карточку документа…');
           stage='Сохранение карточки документа';
           try{
+            if(user?.id!==uid||!canWrite())throw Error('NO_MEMBERSHIP');
             await writeRow('finance_documents','',{id,object_path,original_name:file.name,mime_type:mime,size_bytes:file.size,...link});
           }catch(e){
             if(isAdmin())await bucket.remove([object_path]);
@@ -679,20 +715,20 @@ $('uploadDocs').onclick=async()=>{
           }
           done++;transferBytes+=file.size;transferMs+=confirmedMs;
         }
-        stage='Обновление списка';$('fileInput').value='';redrawConfirmed();
-        $('docFilter').value=selectedLink||'none';renderDocuments();
-        uploadProgress(100);const seconds=transferMs/1000,mbps=transferBytes*8/1000000/Math.max(.001,seconds);
-        uploadStatus('Успешно загружено: '+done+' из '+files.length+'. '+FINANCE_REGION+' · '+(transferBytes/1048576).toFixed(2)+' МиБ · '+seconds.toFixed(1)+' сек. до подтверждения Storage · '+mbps.toFixed(2)+' Мбит/с. Документы сохранены.');toast('Документы загружены');
+        stage='Обновление списка';input.value='';redrawConfirmed();
+        if(!inline){$('docFilter').value=selectedLink||'none';renderDocuments();}
+        progress(100);const seconds=transferMs/1000,mbps=transferBytes*8/1000000/Math.max(.001,seconds);
+        status('Успешно загружено: '+done+' из '+files.length+'. '+FINANCE_REGION+' · '+(transferBytes/1048576).toFixed(2)+' МиБ · '+seconds.toFixed(1)+' сек. до подтверждения Storage · '+mbps.toFixed(2)+' Мбит/с. Документы сохранены.');toast('Документы загружены');
       }catch(e){
-        uploadStatus(stage+': '+uploadErrorDetails(e)+'. Успешно сохранено: '+done+' из '+files.length+(done?' — при повторе выберите только оставшиеся файлы.':''),true);
-        if(done)$('fileInput').value='';
+        status(stage+': '+uploadErrorDetails(e)+'. Успешно сохранено: '+done+' из '+files.length+(done?' — при повторе выберите только оставшиеся файлы.':''),true);
+        if(done){input.value='';redrawConfirmed();}
         throw e;
       }
     });
     if(!ok&&done){await refresh();}
-  }catch(e){uploadStatus(stage+': '+(e?.message||'не удалось проверить файл'),true);}
-  finally{btn.disabled=false;btn.textContent='Загрузить в базу';$('cancelUpload')?.classList.add('hidden');if(done<files.length)uploadProgress(0,false);}
-};
+  }catch(e){status(stage+': '+(e?.message||'не удалось проверить файл'),true);}
+  finally{documentUploadRunning=false;if(inline)setInlineUploadLocked(false);else input.disabled=false;btn.disabled=false;btn.textContent='Загрузить в базу';$(ui.cancel).classList.add('hidden');if(done<files.length)progress(0,false);}
+}
 async function downloadDoc(id){const d=state.documents.find(x=>x.id===id);if(!d||!user)return;await withAction(async()=>{const blob=ensure(await api.storage.from('finance-documents').download(d.object_path));const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=d.original_name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast('Документ скачан')})}
 async function deleteDoc(id){if(!isAdmin()||!confirm('Удалить документ?'))return;const d=state.documents.find(x=>x.id===id);if(!d)return;await withAction(async()=>{ensure(await api.storage.from('finance-documents').remove([d.object_path]));await removeRow('finance_documents',id);redrawConfirmed();toast('Документ удалён')})}
 async function loadAudit(){
