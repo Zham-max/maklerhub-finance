@@ -450,7 +450,7 @@ function openFunding(kind,id=''){
   $('fundingBonusMode').value=deal?'fixed':record?.reward_unknown?'unknown':record?.reward_exact!=null?'fixed':record?'percent':'fixed';$('fundingExactReward').value=record?.reward_exact??'';$('fundingLedgerNote').value=record?.ledger_note||'';
   $('fundingRate').value=record?.[deal?'fee':'rate']??(deal?'0':'12.5');$('fundingRate').max=deal?'99999999999999.99':'100';
   $('fundingPrice').value=record?.property_price??'';
-  $('fundingPercent').value=record?.fee_rate??'0.75';fillAccountSelect('fundingIssueAccount',record?(record.issue_account_id||''):defaultDealCashAccount());fillAccountSelect('fundingReturnAccount',record?(record.return_account_id||''):defaultDealCashAccount());
+  $('fundingPercent').value=record?.fee_rate??'0.75';fillAccountSelect('fundingIssueAccount',record?.issue_account_id||'');fillAccountSelect('fundingReturnAccount',record?.return_account_id||'');
   // Existing manually-entered deals must keep their exact stored fee when opened.
   $('fundingFeeMode').value=deal&&(!record||(record.property_price!=null&&record.fee_rate!=null&&Math.abs(commission(record.property_price,record.fee_rate)-record.fee)<.005))?'percent':'manual';
   $('fundingIssued').value=record?.issue_date||today();$('fundingDue').value=record?.due||(deal?'':addDays(today(),7));$('fundingDue').required=!deal;$('fundingDue').min=$('fundingIssued').value;
@@ -1166,10 +1166,6 @@ const accountKinds={bank:'Расчётный счёт',cash:'Касса / нал
 const dirOptions=Object.entries(directionLabels);
 const treasuryRecord=(kind,id)=>(kind==='deal'?state.deals:state.bonuses).find(x=>x.id===id);
 function accountName(id){if(!id)return 'Без счёта';const a=state.accounts.find(x=>x.id===id);return a?a.name+(a.active?'':' (архив)'):'Счёт не найден'}
-function defaultDealCashAccount(){
- const cash=state.accounts.filter(a=>a.active&&a.kind==='cash'&&a.opening_date<=today());
- return cash.find(a=>a.name.trim().toLowerCase()==='наличные')?.id||(cash.length===1?cash[0].id:'');
-}
 function accountOptions(includeBlank=true,selected=''){
   return [...(includeBlank?[['','Без счёта']]:[['','Выберите счёт']]),...state.accounts.filter(a=>a.active||a.id===selected).map(a=>[a.id,a.name+(a.active?'':' (архив)')])];
 }

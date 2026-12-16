@@ -197,7 +197,7 @@ function editBonusProperty(id){
 }
 function openBonusDeveloperReceipt(id){
  if(!canWrite())return;const x=state.bonuses.find(b=>b.id===id);if(!x)return;const p=bonusPropertyDetails(x),expected=bonusPropertyExpected(p),paid=bonusPropertyReceipts(id).reduce((a,b)=>a+Number(b.amount),0);
- openTx('income');fillAccountSelect('txAccount',defaultDealCashAccount());$('txCategory').value='Комиссия застройщика';$('txName').value='Комиссия застройщика: '+(p.title||x.name);$('txParty').value=p.developer||'';$('txDirection').value='bonus';$('txPropertyBonus').value=id;$('txAmount').value=expected!==null&&expected>paid?roundMoney(expected-paid):'';syncTxAccounting()
+ openTx('income');$('txCategory').value='Комиссия застройщика';$('txName').value='Комиссия застройщика: '+(p.title||x.name);$('txParty').value=p.developer||'';$('txDirection').value='bonus';$('txPropertyBonus').value=id;$('txAmount').value=expected!==null&&expected>paid?roundMoney(expected-paid):'';syncTxAccounting()
 }
 function syncStrategyTx(){
  const income=$('txType').value==='income',cash=$('txCashOnly').checked,category=$('txCategory').value;
