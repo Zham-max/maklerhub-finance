@@ -405,17 +405,19 @@ function fundingValues(){
   const deal=dialogKind==='deal',percent=deal&&$('fundingFeeMode').value==='percent';
   const amount=Number($('fundingAmount').value)||0,price=Number($('fundingPrice').value)||0;
   const rate=Number($('fundingRate').value)||0,pct=Number($('fundingPercent').value)||0;
-  const unknown=!deal&&$('fundingUnknownReward').checked,exact=!deal&&!unknown&&$('fundingExactReward').value.trim()!==''?Number($('fundingExactReward').value):null;
-  const income=deal?(percent?commission(price,pct):rate):unknown?0:exact!==null?exact:commission(amount,rate);
-  return {deal,percent,amount,price,pct,rate,unknown,exact,income,total:roundMoney(amount+income)};
+  const mode=deal?'deal':$('fundingBonusMode').value,unknown=mode==='unknown',fixed=mode==='fixed';
+  const exact=fixed&&$('fundingExactReward').value.trim()!==''?Number($('fundingExactReward').value):null;
+  const income=deal?(percent?commission(price,pct):rate):unknown?0:fixed?(exact??0):commission(amount,rate);
+  return {deal,percent,amount,price,pct,rate,unknown,fixed,exact,income,total:roundMoney(amount+income)};
 }
 function updateFundingPreview(){
   if(!dialogKind)return;
   const v=fundingValues();
   if(v.percent)$('fundingRate').value=String(v.income);
   $('fundingPrincipal').textContent=money(v.amount);
-  $('fundingIncome').textContent=money(v.income);
+  $('fundingIncome').textContent=v.unknown?'Не уточнено':v.fixed&&v.exact===null?'Введите сумму':money(v.income);
   $('fundingTotal').textContent=money(v.total);
+  $('fundingSummaryNote').textContent=v.unknown||v.fixed&&v.exact===null?'Пока указана только основная сумма. Вознаграждение не включено.':'Возврат собственных средств не является доходом.';
 }
 function setFundingMode(){
   const deal=dialogKind==='deal',percent=deal&&$('fundingFeeMode').value==='percent';
@@ -423,10 +425,15 @@ function setFundingMode(){
   $('fundingPercentFields').classList.toggle('hidden',!percent);
   for(const id of ['fundingPrice','fundingPercent']){$(id).disabled=!percent;$(id).required=percent;}
   $('fundingFeeMode').disabled=!deal;
-  $('fundingBonusExtra').classList.toggle('hidden',deal);$('fundingExactReward').disabled=deal||$('fundingUnknownReward').checked;$('fundingUnknownReward').disabled=deal;$('fundingLedgerNote').disabled=deal;
-  $('fundingRate').readOnly=percent||(!deal&&$('fundingUnknownReward').checked);
-  $('fundingRate').step=deal?'.01':'.0001';
-  if(deal)$('fundingRateLabel').textContent=percent?'Расчётная комиссия компании, ₽':'Комиссия компании, ₽';
+  const mode=deal?'deal':$('fundingBonusMode').value,fixed=mode==='fixed',unknown=mode==='unknown';
+  $('fundingBonusModeField').classList.toggle('hidden',deal);$('fundingBonusMode').disabled=deal;
+  $('fundingBonusExtra').classList.toggle('hidden',deal);$('fundingLedgerNote').disabled=deal;
+  $('fundingExactRewardField').classList.toggle('hidden',!fixed);$('fundingExactReward').disabled=!fixed;$('fundingExactReward').required=fixed;
+  $('fundingRateField').classList.toggle('hidden',fixed||unknown);
+  $('fundingAmount').parentElement.style.gridColumn=unknown?'1 / -1':'';
+  $('fundingRate').disabled=fixed||unknown;$('fundingRate').required=!fixed&&!unknown;
+  $('fundingRate').readOnly=percent;$('fundingRate').step=deal?'.01':'.0001';
+  $('fundingRateLabel').textContent=deal?(percent?'Расчётная комиссия компании, ₽':'Комиссия компании, ₽'):unknown?'Вознаграждение не уточнено':'Вознаграждение, %';
   updateFundingPreview();
 }
 function openFunding(kind,id=''){
@@ -441,7 +448,7 @@ function openFunding(kind,id=''){
   $('fundingAgentGroup').classList.toggle('hidden',!deal);
   $('fundingName').value=record?.name||'';$('fundingAgent').value=record?.agent||'';$('fundingDeveloper').value=record?.developer||'';
   $('fundingAmount').value=record?.[deal?'advance':'amount']??'';$('fundingAmount').min=deal?'0':'0.01';
-  $('fundingUnknownReward').checked=!!record?.reward_unknown;$('fundingExactReward').value=record?.reward_exact??'';$('fundingLedgerNote').value=record?.ledger_note||'';
+  $('fundingBonusMode').value=deal?'fixed':record?.reward_unknown?'unknown':record?.reward_exact!=null?'fixed':record?'percent':'fixed';$('fundingExactReward').value=record?.reward_exact??'';$('fundingLedgerNote').value=record?.ledger_note||'';
   $('fundingRate').value=record?.[deal?'fee':'rate']??(deal?'0':'12.5');$('fundingRate').max=deal?'99999999999999.99':'100';
   $('fundingPrice').value=record?.property_price??'';
   $('fundingPercent').value=record?.fee_rate??'0.75';fillAccountSelect('fundingIssueAccount',record?.issue_account_id||'');fillAccountSelect('fundingReturnAccount',record?.return_account_id||'');
@@ -456,14 +463,15 @@ function openBonus(){openFunding('bonus')}
 function closeFunding(){$('fundingModal').classList.remove('open');dialogKind=null}
 $('fundingIssued').onchange=()=>{if(!$('fundingIssued').value)return;$('fundingDue').min=$('fundingIssued').value;if(dialogKind==='bonus')$('fundingDue').value=addDays($('fundingIssued').value,7)};
 $('fundingFeeMode').onchange=setFundingMode;
-$('fundingUnknownReward').onchange=()=>{if($('fundingUnknownReward').checked){$('fundingRate').value='0';$('fundingExactReward').value=''}setFundingMode()};
+$('fundingBonusMode').onchange=()=>{setFundingMode();if($('fundingBonusMode').value==='fixed')$('fundingExactReward').focus();else if($('fundingBonusMode').value==='percent')$('fundingRate').focus()};
 for(const id of ['fundingAmount','fundingPrice','fundingPercent','fundingRate','fundingExactReward'])$(id).oninput=updateFundingPreview;
 $('fundingForm').onsubmit=async e=>{
   e.preventDefault();if(!dialogKind)return;
   const v=fundingValues(),id=$('fundingId').value,name=$('fundingName').value.trim();
+  if(v.fixed&&v.exact===null)return toast('Введите вознаграждение в рублях');
   if(v.amount<0||v.income<0||!Number.isFinite(v.total)||v.total>99999999999999.99)return toast('Проверьте сумму возврата');
   const item={name,issue_date:$('fundingIssued').value,due:$('fundingDue').value||null,issue_account_id:$('fundingIssueAccount').value||null,return_account_id:$('fundingReturnAccount').value||null};
-  Object.assign(item,v.deal?{agent:$('fundingAgent').value.trim(),developer:$('fundingDeveloper').value.trim(),advance:v.amount,fee:v.income,property_price:v.percent?v.price:null,fee_rate:v.percent?v.pct:null}:{amount:v.amount,rate:v.unknown?0:v.rate,reward_exact:v.exact,reward_unknown:v.unknown,ledger_note:$('fundingLedgerNote').value.trim()});
+  Object.assign(item,v.deal?{agent:$('fundingAgent').value.trim(),developer:$('fundingDeveloper').value.trim(),advance:v.amount,fee:v.income,property_price:v.percent?v.price:null,fee_rate:v.percent?v.pct:null}:{amount:v.amount,rate:v.unknown||v.fixed?0:v.rate,reward_exact:v.exact,reward_unknown:v.unknown,ledger_note:$('fundingLedgerNote').value.trim()});
   await withAction(async()=>{await writeRow(v.deal?'finance_deals':'finance_bonuses',id,item);closeFunding();redrawConfirmed();toast('Запись сохранена в базе')});
 };
 async function changeStatus(kind,id,status){
@@ -486,7 +494,7 @@ function renderBonus(){
   const a=state.bonuses.slice().sort((a,b)=>b.issue_date.localeCompare(a.issue_date)),pending=a.filter(x=>x.status!=='Возвращено');
   $('bonusRateWarning').classList.toggle('hidden',!pending.some(x=>x.reward_unknown));
   $('bonusIssued').textContent=money(sum(a));$('bonusExpected').textContent=money(sum(pending.map(x=>({amount:x.amount+x.reward}))));$('bonusIncome').textContent=money(sum(pending.map(x=>({amount:x.reward}))));$('bonusCount').textContent=pending.length;
-  $('bonusRows').innerHTML=a.map(x=>'<tr id="finance-row-bonus-'+esc(x.id)+'"><td><b>'+esc(x.name)+'</b><div class="statnote">'+fmtDate(x.issue_date)+' · Выдача: '+esc(accountName(x.issue_account_id))+'</div>'+(x.ledger_note?'<div class="statnote">'+esc(x.ledger_note)+'</div>':'')+'</td><td>'+money(x.amount)+'</td><td>'+(x.reward_unknown?'<span class="finance-pill alert">Не указано</span>':x.reward_exact!=null?'Факт: '+money(x.reward):x.rate+'% · '+money(x.reward))+'</td><td>'+money(x.amount+x.reward)+(x.reward_unknown?'<div class="statnote">Только основной долг</div>':'')+'</td><td>'+esc(x.due)+'</td><td>'+statusControl('bonus',x)+'</td><td>'+docCell('bonus',x.id)+'</td><td>'+fundActions('bonus',x)+'</td></tr>').join('')||'<tr><td colspan="8" class="empty">Финансирований пока нет</td></tr>';
+  $('bonusRows').innerHTML=a.map(x=>'<tr id="finance-row-bonus-'+esc(x.id)+'"><td><b>'+esc(x.name)+'</b><div class="statnote">'+fmtDate(x.issue_date)+' · Выдача: '+esc(accountName(x.issue_account_id))+'</div>'+(x.ledger_note?'<div class="statnote">'+esc(x.ledger_note)+'</div>':'')+'</td><td>'+money(x.amount)+'</td><td>'+(x.reward_unknown?'<span class="finance-pill alert">Не указано</span>':x.reward_exact!=null?'Сумма: '+money(x.reward):x.rate+'% · '+money(x.reward))+'</td><td>'+money(x.amount+x.reward)+(x.reward_unknown?'<div class="statnote">Только основной долг</div>':'')+'</td><td>'+esc(x.due)+'</td><td>'+statusControl('bonus',x)+'</td><td>'+docCell('bonus',x.id)+'</td><td>'+fundActions('bonus',x)+'</td></tr>').join('')||'<tr><td colspan="8" class="empty">Финансирований пока нет</td></tr>';
 }
 async function saveCapital(){if(!isAdmin())return;const capital=Number($('capitalInput').value);if(!Number.isFinite(capital)||capital<0)return toast('Введите корректный капитал');await withAction(async()=>{mergeSettings(ensure(await api.from('finance_settings').update({capital}).eq('id',1).select(SETTINGS_FIELDS).single()));redrawConfirmed();toast('Капитал обновлён')})}
 async function saveSettings(){if(!isAdmin())return;const company_name=$('companyName').value.trim();if(!company_name)return toast('Введите название');await withAction(async()=>{mergeSettings(ensure(await api.from('finance_settings').update({company_name}).eq('id',1).select(SETTINGS_FIELDS).single()));redrawConfirmed();toast('Настройки сохранены')})}
