@@ -80,7 +80,7 @@ const cashIncomeCats=['Привлечённые средства','Средст�
 const cashExpenseCats=['Расчёты по сделке','Возврат привлечённых средств','Выдача займа','Вывод собственных средств','Прочее движение'];
 const TAX_PAYMENT_CATEGORY='Налог на доход / прибыль (уплата)';
 const SETTINGS_FIELDS='capital,company_name,tax_rate,tax_base,strategy_config';
-const expenseCats=['Маркетинг и реклама','Зарплаты и персонал','IT и технологии','Офисные расходы','Подрядчики','Продажи и развитие','Юридические услуги','Банковские расходы','Командировки','Возврат брони / задатка',TAX_PAYMENT_CATEGORY,'Прочие налоги и взносы','Проценты инвесторам','Тесты и гипотезы','Прочие расходы'];
+const expenseCats=['Маркетинг и реклама','Зарплаты и персонал','IT и технологии','Офисные расходы','Подрядчики','Продажи и развитие','Юридические услуги','Банковские расходы','Командировки','КВ риелторам','Возврат брони / задатка',TAX_PAYMENT_CATEGORY,'Прочие налоги и взносы','Проценты инвесторам','Тесты и гипотезы','Прочие расходы'];
 const emptyState=()=>({transactions:[],deals:[],bonuses:[],documents:[],accounts:[],planned:[],budgets:[],transfers:[],importReview:[],cashDealReceipts:[],investors:[],capital:0,company_name:'МАКЛЕР ХАБ',tax_rate:null,tax_base:'income',strategy_config:{}});
 let state=emptyState(), user=null, role=null, busy=false, dialogKind=null, restoringSession=false, authenticating=false;
 const money = n => (Number(n)||0).toLocaleString('ru-RU',{minimumFractionDigits:0,maximumFractionDigits:2})+' ₽';
@@ -304,13 +304,13 @@ async function removeRow(table,id){
   return result;
 }
 function openTx(type='expense',cashOnly=false){
-  if(!canWrite())return; $('txForm').reset();$('txId').value='';$('txType').value=type;$('txDate').value=today();updateCats(cashOnly);fillAccountSelect('txAccount');$('txDirection').value='general';fillStrategyTx(null);cfoFillInvestorTx(null);$('modalTitle').textContent='Новая операция';$('modal').classList.add('open');
+  if(!canWrite())return; $('txForm').reset();$('txId').value='';$('txType').value=type;$('txDate').value=today();updateCats(cashOnly);fillAccountSelect('txAccount');$('txDirection').value='general';fillStrategyTx(null);cfoFillInvestorTx(null);fillBonusOperationTx(null);$('modalTitle').textContent='Новая операция';$('modal').classList.add('open');
 }
 function closeModal(){$('modal').classList.remove('open')}
 function syncTxAccounting(){
  const t=$('txType').value,c=$('txCategory'),cash=c.selectedOptions[0]?.dataset.cash==='true';$('txCashOnly').checked=cash;
  $('expenseKindField').classList.toggle('hidden',t!=='expense'||cash);
- $('txAccountingNote').textContent=cash?'Только ДДС — изменит денежный остаток, но не прибыль.'+(['Расчёты по сделке','Средства на сделку'].includes(c.value)?' Если эта выдача или возврат уже учтены в карточке сделки или «Бонуса», не вводите их повторно.':''):t==='income'?'Доход компании + поступление в ДДС.':'Расход компании + выплата в ДДС.';syncStrategyTx();cfoSyncInvestorTx();
+ $('txAccountingNote').textContent=cash?'Только ДДС — изменит денежный остаток, но не прибыль.'+(['Расчёты по сделке','Средства на сделку'].includes(c.value)?' Если эта выдача или возврат уже учтены в карточке сделки или «Бонуса», не вводите их повторно.':''):t==='income'?'Доход компании + поступление в ДДС.':'Расход компании + выплата в ДДС.';syncStrategyTx();cfoSyncInvestorTx();syncBonusOperationTx();
 }
 function updateCats(preferCash=false){
  const t=$('txType').value,items=t==='income'?incomeCats:expenseCats,cash=t==='income'?cashIncomeCats:cashExpenseCats;
@@ -323,13 +323,13 @@ $('txType').onchange=()=>updateCats($('txCashOnly').checked);$('txCategory').onc
 $('txForm').onsubmit=async e=>{
   e.preventDefault();syncTxAccounting();const id=$('txId').value;
   const item={type:$('txType').value,date:$('txDate').value,name:$('txName').value.trim(),category:$('txCategory').value,amount:Number($('txAmount').value),party:$('txParty').value.trim(),note:$('txNote').value.trim(),expense_kind:$('txType').value==='expense'&&!$('txCashOnly').checked?$('txExpenseKind').value:null,cash_only:$('txCashOnly').checked,account_id:$('txAccount').value||null,direction:$('txDirection').value};
-  let payload;try{payload=cfoInvestorPayload(txStrategyPayload(item))}catch(e){return toast(e.message)};await withAction(async()=>{await writeRow('finance_transactions',id,payload);closeModal();redrawConfirmed();toast('Операция сохранена в базе')});
+  let payload;try{payload=bonusOperationPayload(cfoInvestorPayload(txStrategyPayload(item)))}catch(e){return toast(e.message)};await withAction(async()=>{await writeRow('finance_transactions',id,payload);closeModal();redrawConfirmed();toast('Операция сохранена в базе')});
 };
 function editTx(id){
   const x=state.transactions.find(t=>t.id===id);if(!x||!canWrite())return;if(cashDealRelated(x.id))return toast('Сначала отмените подтверждение возврата сделки.');if(x.source_mode)return toast('Сначала отмените подтверждение возврата в карточке сделки или «Бонуса».');
   openTx(x.type,!!x.cash_only);$('txId').value=x.id;$('txDate').value=x.date;$('txName').value=x.name;$('txAmount').value=x.amount;$('txParty').value=x.party||'';$('txNote').value=x.note||'';
   if(![...$('txCategory').options].some(o=>o.value===x.category)){const option=new Option(x.category,x.category);option.dataset.cash=String(!!x.cash_only);$('txCategory').add(option)}
-  $('txCategory').value=x.category;syncTxAccounting();$('txExpenseKind').value=x.expense_kind||'variable';fillAccountSelect('txAccount',x.account_id||'');$('txDirection').value=x.direction||'general';fillStrategyTx(x);cfoFillInvestorTx(x);$('modalTitle').textContent='Редактировать операцию';
+  $('txCategory').value=x.category;syncTxAccounting();$('txExpenseKind').value=x.expense_kind||'variable';fillAccountSelect('txAccount',x.account_id||'');$('txDirection').value=x.direction||'general';fillStrategyTx(x);cfoFillInvestorTx(x);fillBonusOperationTx(x);$('modalTitle').textContent='Редактировать операцию';
 }
 async function deleteTx(id){if(cashDealRelated(id))return toast('Сначала отмените подтверждение возврата сделки.');if(state.transactions.find(x=>x.id===id)?.source_mode)return toast('Сначала отмените подтверждение возврата.');if(!isAdmin()||!confirm('Удалить операцию? Изменение будет записано в журнал.'))return;await withAction(async()=>{await removeRow('finance_transactions',id);redrawConfirmed();toast('Операция удалена')})}
 
@@ -387,7 +387,7 @@ async function reopenCashDealReturn(id){
 
 function transactionActions(x){return cashDealActions(x)+(canWrite()&&!x.source_mode&&!cashDealRelated(x.id)?'<button class="iconbtn" title="Редактировать" onclick="editTx(\''+x.id+'\')">✎</button>':'')+(isAdmin()&&!x.source_mode&&!cashDealRelated(x.id)?'<button class="iconbtn" title="Удалить" onclick="deleteTx(\''+x.id+'\')">⌫</button>':'');}
 function txRows(list){
-  return list.length?list.map(x=>'<tr id="finance-row-transaction-'+esc(x.id)+'"><td><b>'+esc(x.name)+'</b><div class="statnote">'+esc(x.party||'')+'</div><div class="statnote">'+esc(accountName(x.account_id))+' · '+esc(directionLabels[categoryDirection(x)])+'</div>'+(x.cash_only?'<span class="finance-pill neutral">Только движение денег</span>':'')+(x.source_mode?'<span class="finance-pill">'+(x.source_mode==='generated'?'Автодоход':'Связано с возвратом')+'</span>':'') +cashDealBadge(x)+txStrategyBadge(x)+cfoInvestorBadge(x)+'</td><td>'+esc(x.category)+'</td><td>'+esc(x.date)+'</td><td class="'+(x.type==='income'?'positive':'')+'">'+(x.type==='income'?'+':'−')+money(x.amount)+'</td><td>'+docCell('transaction',x.id)+'</td><td><div class="actions">'+transactionActions(x)+'</div></td></tr>').join(''):'<tr><td colspan="6" class="empty">Операций пока нет</td></tr>';
+  return list.length?list.map(x=>'<tr id="finance-row-transaction-'+esc(x.id)+'"><td><b>'+esc(x.name)+'</b><div class="statnote">'+esc(x.party||'')+'</div><div class="statnote">'+esc(accountName(x.account_id))+' · '+esc(directionLabels[categoryDirection(x)])+'</div>'+(x.cash_only?'<span class="finance-pill neutral">Только движение денег</span>':'')+(x.source_mode?'<span class="finance-pill">'+(x.source_mode==='generated'?'Автодоход':'Связано с возвратом')+'</span>':'') +cashDealBadge(x)+txStrategyBadge(x)+cfoInvestorBadge(x)+bonusOperationBadge(x)+'</td><td>'+esc(x.category)+'</td><td>'+esc(x.date)+'</td><td class="'+(x.type==='income'?'positive':'')+'">'+(x.type==='income'?'+':'−')+money(x.amount)+'</td><td>'+docCell('transaction',x.id)+'</td><td><div class="actions">'+transactionActions(x)+'</div></td></tr>').join(''):'<tr><td colspan="6" class="empty">Операций пока нет</td></tr>';
 }
 const statusOptions=s=>['Ожидается','Возвращено','Просрочено'].map(o=>'<option '+(s===o?'selected':'')+'>'+o+'</option>').join('');
 function statusControl(kind,x){
@@ -479,7 +479,7 @@ async function changeStatus(kind,id,status){
   await withAction(async()=>{await writeRow(kind==='deal'?'finance_deals':'finance_bonuses',id,{status,received_at:null});redrawConfirmed();toast('Статус обновлён')});
   render();
 }
-async function deleteFunding(kind,id){if(!isAdmin())return;const x=treasuryRecord(kind,id);if(x?.status==='Возвращено')return toast('Сначала отмените подтверждение возврата.');if(!confirm('Удалить запись?'))return;await withAction(async()=>{await removeRow(kind==='deal'?'finance_deals':'finance_bonuses',id);redrawConfirmed();toast('Запись удалена')})}
+async function deleteFunding(kind,id){if(!isAdmin())return;if(kind==='bonus'&&state.transactions.some(t=>t.bonus_operation_id===id))return toast('Сначала снимите привязку КВ и брони в операциях сделки.');const x=treasuryRecord(kind,id);if(x?.status==='Возвращено')return toast('Сначала отмените подтверждение возврата.');if(!confirm('Удалить запись?'))return;await withAction(async()=>{await removeRow(kind==='deal'?'finance_deals':'finance_bonuses',id);redrawConfirmed();toast('Запись удалена')})}
 function fundActions(kind,x){
   if(x.status==='Возвращено')return '<div class="finance-row-actions">'+(canWrite()?'<button class="btn" onclick="assignIssueAccount(\''+kind+'\',\''+esc(x.id)+'\')">Счёт выдачи</button>':'')+(isAdmin()?'<button class="btn" onclick="reopenReceipt(\''+kind+'\',\''+esc(x.id)+'\')">Отменить возврат</button>':'')+'</div>';
   return '<div class="finance-row-actions">'+(canWrite()?'<button class="btn primary" onclick="openReceipt(\''+kind+'\',\''+esc(x.id)+'\')">Подтвердить возврат</button><button class="iconbtn" title="Редактировать" onclick="openFunding(\''+kind+'\',\''+esc(x.id)+'\')">✎</button>':'')+(isAdmin()?'<button class="iconbtn" title="Удалить" onclick="deleteFunding(\''+kind+'\',\''+esc(x.id)+'\')">⌫</button>':'')+'</div>';
@@ -505,11 +505,98 @@ function editBonusComment(id){
   return withAction(async()=>{const row=ensure(await api.from('finance_bonuses').update({ledger_note:next}).eq('id',id).eq('ledger_note',before).select('*').maybeSingle());if(!row)throw Error('Комментарий изменён другим сотрудником. Обновите страницу.');mergeServerRow('finance_bonuses',row);redrawConfirmed();toast(next?'Комментарий сохранён':'Комментарий удалён')});
  });
 }
+
+// Actual linked operations: one journal record, one cash movement, one P&L item.
+const BONUS_OP_CATS={kv:'КВ риелторам',booking:'Бронь / задаток',retained:'Невозвратная бронь',refund:'Возврат брони / задатка'};
+function bonusOperationKind(t){
+ if(t.cash_only||t.source_mode||t.source_deal_id||t.source_bonus_id||t.property_bonus_id||t.investor_id)return '';
+ if(t.type==='income')return t.category===BONUS_OP_CATS.booking?'booking':t.category===BONUS_OP_CATS.retained?'retained':'';
+ if(t.type==='expense')return t.category===BONUS_OP_CATS.kv?'kv':t.category===BONUS_OP_CATS.refund?'refund':'';
+ return '';
+}
+function bonusOperationRows(id){return state.transactions.filter(t=>t.bonus_operation_id===id).sort((a,b)=>b.date.localeCompare(a.date)||String(b.created_at||'').localeCompare(String(a.created_at||'')))}
+function bonusOperationTotals(id,skip=''){
+ const rows=bonusOperationRows(id).filter(t=>t.id!==skip&&t.date<=today());
+ const total=keys=>roundMoney(rows.filter(t=>keys.includes(bonusOperationKind(t))).reduce((v,t)=>v+Number(t.amount),0));
+ const kv=total(['kv']),booking=total(['booking','retained']),refund=total(['refund']),retained=total(['retained']);
+ return {kv,booking,refund,retained,net:roundMoney(booking-refund-kv)};
+}
+function bonusOperationBadge(t){
+ const b=state.bonuses.find(x=>x.id===t.bonus_operation_id);
+ return b?'<div><button type="button" class="finance-link" onclick="openLinkedRecord(\'bonus:'+esc(b.id)+'\')">Бонус: '+esc(b.name)+' →</button></div>':'';
+}
+function bonusOperationMarkup(b){
+ const rows=bonusOperationRows(b.id),t=bonusOperationTotals(b.id),reward=receiptIncome('bonus',b.id);
+ const actualReward=reward&&reward.date<=today()?Number(reward.amount):0;
+ const net=roundMoney(actualReward+t.net);
+ const history=rows.map(x=>'<div class="bonus-op-record"><button type="button" class="finance-link" onclick="openLinkedRecord(\'transaction:'+esc(x.id)+'\')">'+esc(x.category)+'</button><div><b class="'+(x.type==='income'?'bonus-op-book':'bonus-op-kv')+'">'+signedMoney((x.type==='income'?1:-1)*Number(x.amount))+'</b> · '+fmtDate(x.date)+'</div><div class="statnote">'+esc(x.party||'')+' · '+esc(accountName(x.account_id))+'</div><div class="bonus-op-actions">'+(canWrite()?'<button type="button" class="btn" onclick="editTx(\''+esc(x.id)+'\')">Изменить</button>':'')+docCell('transaction',x.id)+'</div></div>').join('');
+ const action=(kind,label,cls='')=>'<button type="button" class="btn '+cls+'" onclick="openBonusOperation(\''+esc(b.id)+'\',\''+kind+'\')">'+label+'</button>';
+ return '<div class="bonus-op-details"><div class="statnote">КВ: <b class="bonus-op-kv">'+money(t.kv)+'</b></div><div class="statnote">Бронь: <b class="bonus-op-book">'+money(t.booking)+'</b></div>'+(t.refund?'<div class="statnote">Возврат: '+money(t.refund)+'</div>':'')+(t.retained?'<div class="statnote">Удержано: '+money(t.retained)+'</div>':'')+'<details><summary>'+(canWrite()?'КВ / бронь':'Операции')+(rows.length?' ('+rows.length+')':'')+'</summary>'+(canWrite()?'<div class="bonus-op-actions">'+action('kv','− КВ')+action('booking','+ Бронь')+action('refund','− Возврат')+'<button type="button" class="btn" onclick="linkExistingBonusOperation(\''+esc(b.id)+'\')">Связать внесённое</button></div>':'')+'<div class="statnote">Бронь за минусом возвратов: '+signedMoney(roundMoney(t.booking-t.refund))+'</div><div class="bonus-op-total">Результат «Бонуса» с КВ и бронью: '+signedMoney(net)+'</div><div class="statnote">Фактическое вознаграждение, КВ и бронь; без комиссии застройщика и общих расходов.</div><div class="bonus-op-history">'+(history||'<span class="statnote">Привязанных операций пока нет.</span>')+'</div></details></div>';
+}
+function currentBonusOperationKind(){return bonusOperationKind({type:$('txType').value,category:$('txCategory').value,cash_only:$('txCashOnly').checked})}
+function syncBonusOperationTx(){
+ const field=$('txBonusOperationField'),el=$('txBonusOperation');if(!field||!el)return;
+ const enabled=!!currentBonusOperationKind(),linked=enabled&&!!el.value;
+ field.classList.toggle('hidden',!enabled);if(linked)$('txDirection').value='bonus';
+}
+function fillBonusOperationTx(t){
+ const el=$('txBonusOperation');
+ fillOptions(el,[['','Без привязки'],...state.bonuses.slice().sort((a,b)=>b.issue_date.localeCompare(a.issue_date)).map(b=>[b.id,b.name+' · '+fmtDate(b.issue_date)+' · '+money(b.amount)])],t?.bonus_operation_id||'');
+ syncBonusOperationTx();
+}
+function bonusOperationPayload(item){
+ const current=state.transactions.find(t=>t.id===$('txId').value),kind=bonusOperationKind(item),id=kind?$('txBonusOperation').value||null:null;
+ if(current?.bonus_operation_id&&!id&&!confirm('Снять связь операции с карточкой «Бонус»? Сама операция останется в учёте.'))throw Error('Изменение отменено.');
+ item.bonus_operation_id=id;
+ if(!id)return item;
+ if(!state.bonuses.some(b=>b.id===id))throw Error('Выберите существующую сделку «Бонус».');
+ if(item.date>today())throw Error('Укажите фактическую дату, не позже сегодняшнего дня.');
+ if(!item.account_id)throw Error('Укажите денежный счёт для операции.');
+ if(kind==='kv'&&!item.party.trim())throw Error('Укажите риелтора в поле «Контрагент / проект».');
+ if(kind==='refund'){
+  const t=bonusOperationTotals(id,$('txId').value);
+  if(Number(item.amount)>roundMoney(t.booking-t.refund)&&!confirm('Возврат превышает привязанную бронь. Если бронь уже внесена в журнал, сначала свяжите её со сделкой. Всё равно сохранить фактический возврат?'))throw Error('Возврат не сохранён.');
+ }
+ item.direction='bonus';return item;
+}
+function openBonusOperation(id,kind){
+ if(!canWrite())return;const b=state.bonuses.find(x=>x.id===id);
+ if(!b||!['kv','booking','refund'].includes(kind))return;
+ openTx(kind==='booking'?'income':'expense');
+ $('txCategory').value=BONUS_OP_CATS[kind];syncTxAccounting();
+ $('txBonusOperation').value=id;syncBonusOperationTx();
+ $('txName').value=(kind==='kv'?'КВ риелтору':kind==='booking'?'Бронь':'Возврат брони')+': '+b.name;
+ $('txParty').value=kind==='kv'?'':b.name;
+ $('txExpenseKind').value='variable';fillAccountSelect('txAccount',b.issue_account_id||'');
+ $('modalTitle').textContent=(kind==='kv'?'Выплата КВ риелтору':kind==='booking'?'Получение брони':'Возврат брони')+' · '+b.name;
+ if(kind==='refund'){const t=bonusOperationTotals(id);if(t.booking>t.refund)$('txAmount').value=roundMoney(t.booking-t.refund)}
+}
+function existingBonusOperationKind(t){
+ if(t.bonus_operation_id||cashDealRelated(t.id)||t.cash_only||t.source_mode||t.source_deal_id||t.source_bonus_id||t.property_bonus_id||t.investor_id||t.date>today())return '';
+ const k=bonusOperationKind(t);if(k)return k;
+ if(t.type==='expense'&&['Продажи и развитие','Подрядчики','Прочие расходы'].includes(t.category)&&/(^|[^\p{L}])кв($|[^\p{L}])/iu.test(t.name+' '+t.note))return 'kv';
+ return '';
+}
+function linkExistingBonusOperation(id){
+ if(!canWrite())return;const b=state.bonuses.find(x=>x.id===id);if(!b)return;
+ const rows=state.transactions.filter(t=>existingBonusOperationKind(t)).sort((a,b)=>b.date.localeCompare(a.date));
+ if(!rows.length)return toast('Нет подходящих непривязанных КВ или броней.');
+ openFinanceEditor('Связать внесённое · '+b.name,'Сумма, дата, счёт и документы сохранятся. Дубликат не создаётся. Ранее внесённое КВ получит категорию «КВ риелторам».',[
+ {key:'transaction',label:'Операция',type:'select',required:true,options:[['','Выберите запись'],...rows.map(t=>[t.id,fmtDate(t.date)+' · '+t.name+' · '+signedMoney((t.type==='income'?1:-1)*Number(t.amount))+' · '+accountName(t.account_id)])],value:''}
+ ],v=>{
+  const t=state.transactions.find(x=>x.id===v.transaction),kind=t&&existingBonusOperationKind(t);
+  if(!kind)throw Error('Операция уже связана или недоступна. Обновите список.');
+  const patch={bonus_operation_id:id,direction:'bonus',category:BONUS_OP_CATS[kind]};
+  // Conditional update prevents silently replacing another user's concurrent link.
+  return withAction(async()=>{const row=ensure(await api.from('finance_transactions').update(patch).eq('id',t.id).is('bonus_operation_id',null).select('*').single());mergeServerRow('finance_transactions',row);redrawConfirmed();toast('Операция привязана без изменения суммы')});
+ },'Связать');
+}
+
 function renderBonus(){
   const a=state.bonuses.slice().sort((a,b)=>b.issue_date.localeCompare(a.issue_date)),pending=a.filter(x=>x.status!=='Возвращено');
   $('bonusRateWarning').classList.toggle('hidden',!pending.some(x=>x.reward_unknown));
   $('bonusIssued').textContent=money(sum(a));$('bonusExpected').textContent=money(sum(pending.map(x=>({amount:x.amount+x.reward}))));$('bonusIncome').textContent=money(sum(pending.map(x=>({amount:x.reward}))));$('bonusCount').textContent=pending.length;
-  $('bonusRows').innerHTML=a.map(x=>'<tr id="finance-row-bonus-'+esc(x.id)+'"><td><b>'+esc(x.name)+'</b><div class="statnote">'+fmtDate(x.issue_date)+' · Выдача: '+esc(accountName(x.issue_account_id))+'</div>'+bonusCommentMarkup(x)+'</td><td>'+money(x.amount)+'</td><td>'+(x.reward_unknown?'<span class="finance-pill alert">Не указано</span>':x.reward_exact!=null?'Сумма: '+money(x.reward):x.rate+'% · '+money(x.reward))+'</td><td>'+money(x.amount+x.reward)+(x.reward_unknown?'<div class="statnote">Только основной долг</div>':'')+'</td><td>'+esc(x.due)+'</td><td>'+statusControl('bonus',x)+'</td><td>'+docCell('bonus',x.id)+'</td><td>'+fundActions('bonus',x)+'</td></tr>').join('')||'<tr><td colspan="8" class="empty">Финансирований пока нет</td></tr>';
+  $('bonusRows').innerHTML=a.map(x=>'<tr id="finance-row-bonus-'+esc(x.id)+'"><td><b>'+esc(x.name)+'</b><div class="statnote">'+fmtDate(x.issue_date)+' · Выдача: '+esc(accountName(x.issue_account_id))+'</div>'+bonusCommentMarkup(x)+'</td><td>'+money(x.amount)+'</td><td>'+(x.reward_unknown?'<span class="finance-pill alert">Не указано</span>':x.reward_exact!=null?'Сумма: '+money(x.reward):x.rate+'% · '+money(x.reward))+'</td><td>'+money(x.amount+x.reward)+(x.reward_unknown?'<div class="statnote">Только основной долг</div>':'')+'</td><td>'+esc(x.due)+'</td><td>'+statusControl('bonus',x)+'</td><td class="bonus-op-cell">'+bonusOperationMarkup(x)+'</td><td>'+docCell('bonus',x.id)+'</td><td>'+fundActions('bonus',x)+'</td></tr>').join('')||'<tr><td colspan="9" class="empty">Финансирований пока нет</td></tr>';
 }
 async function saveCapital(){if(!isAdmin())return;const capital=Number($('capitalInput').value);if(!Number.isFinite(capital)||capital<0)return toast('Введите корректный капитал');await withAction(async()=>{mergeSettings(ensure(await api.from('finance_settings').update({capital}).eq('id',1).select(SETTINGS_FIELDS).single()));redrawConfirmed();toast('Капитал обновлён')})}
 async function saveSettings(){if(!isAdmin())return;const company_name=$('companyName').value.trim();if(!company_name)return toast('Введите название');await withAction(async()=>{mergeSettings(ensure(await api.from('finance_settings').update({company_name}).eq('id',1).select(SETTINGS_FIELDS).single()));redrawConfirmed();toast('Настройки сохранены')})}
@@ -1189,14 +1276,14 @@ function fillOptions(el,options,value=''){
 }
 function fillAccountSelect(id,value=''){fillOptions($(id),accountOptions(true,value),value)}
 function categoryOptions(type,extra){const cats=type==='income'?incomeCats:expenseCats;return [...new Set([...cats,...(extra?[extra]:[])])].map(x=>[x,x])}
-function categoryDirection(x){if(x.property_bonus_id&&x.type==='income'&&x.category==='Комиссия застройщика')return 'bonus';if(x.category==='Комиссия застройщика'&&x.type==='income')return 'commission';if(x.category==='Доход программы «Бонус»'&&x.type==='income')return 'bonus';if(x.category===TAX_PAYMENT_CATEGORY&&x.type==='expense')return 'general';return ['commission','bonus'].includes(x.direction)?x.direction:'general'}
+function categoryDirection(x){if(x.bonus_operation_id)return 'bonus';if(x.property_bonus_id&&x.type==='income'&&x.category==='Комиссия застройщика')return 'bonus';if(x.category==='Комиссия застройщика'&&x.type==='income')return 'commission';if(x.category==='Доход программы «Бонус»'&&x.type==='income')return 'bonus';if(x.category===TAX_PAYMENT_CATEGORY&&x.type==='expense')return 'general';return ['commission','bonus'].includes(x.direction)?x.direction:'general'}
 function receiptIncome(kind,id){return state.transactions.find(x=>x[kind==='deal'?'source_deal_id':'source_bonus_id']===id)}
 function fundingPrincipal(kind,x){return Number(kind==='deal'?x.advance:x.amount)||0}
 function fundingMargin(kind,x){return Number(kind==='deal'?x.fee:x.reward)||0}
 function fundingTotal(kind,x){return roundMoney(fundingPrincipal(kind,x)+fundingMargin(kind,x))}
 function cashMovements(){
  const rows=[];
- for(const x of state.transactions)rows.push({id:x.id,kind:'transaction',date:x.date,account:x.account_id,label:x.name,value:(x.type==='income'?1:-1)*Number(x.amount),classification:x.cash_only?'cash':x.type,party:x.party,note:x.note,detail:x.category+(x.cash_only?' · Не влияет на прибыль':'')});
+ for(const x of state.transactions)rows.push({id:x.id,kind:'transaction',date:x.date,account:x.account_id,label:x.name,value:(x.type==='income'?1:-1)*Number(x.amount),classification:x.cash_only?'cash':x.type,party:x.party,note:x.note,detail:x.category+(x.cash_only?' · Не влияет на прибыль':'')+(x.bonus_operation_id?' · Бонус: '+(state.bonuses.find(b=>b.id===x.bonus_operation_id)?.name||'Связанная сделка'):'')});
  for(const [kind,arr] of [['deal',state.deals],['bonus',state.bonuses]])for(const x of arr){
   const principal=fundingPrincipal(kind,x);
   if(principal>0)rows.push({id:x.id,kind,date:x.issue_date,account:x.issue_account_id,label:'Выдача: '+x.name,value:-principal,detail:kind==='deal'?'Аванс риелтору':'Финансирование «Бонус»'});
