@@ -179,6 +179,52 @@ html.finance-boot #refreshBtn,html.finance-boot #logoutBtn,html.finance-boot #me
 @media(max-width:1000px){
  .ledger-table{max-height:64vh;max-height:64dvh}
 }
+
+/* Compact financial workspace: prioritize the transaction list. */
+.topbar{height:52px;padding:0 24px}
+.topright{gap:8px}
+.topright .btn{padding:6px 9px;font-size:12px}
+.topright .pill{padding:5px 10px}
+#appShell:not(.hidden):not(.opening):has(.ledger-page.active) .content{
+ max-width:none;padding:12px 22px 12px;margin:0 auto
+}
+.ledger-page>.pagehead{margin-bottom:10px;gap:10px;align-items:center}
+.ledger-page>.pagehead .eyebrow{display:none}
+.ledger-page>.pagehead .h1{font-size:22px;line-height:1.2;margin:0 0 3px}
+.ledger-page>.pagehead .sub{font-size:12px;line-height:1.35}
+.ledger-page>.pagehead .btn{padding:7px 11px;font-size:12px;border-radius:8px;min-height:34px}
+.ledger-page>.stats{gap:10px;margin-bottom:10px}
+.ledger-page>.stats>.card{padding:9px 13px;border-radius:12px}
+.ledger-page>.stats .statlabel{font-size:11px;line-height:1.25}
+.ledger-page>.stats .statvalue{font-size:21px;line-height:1.2;margin:3px 0 0;overflow-wrap:anywhere}
+.ledger-page>.stats .statnote{font-size:10px;line-height:1.25;margin:3px 0 0}
+.ledger-page>#bonusRateWarning{margin:0 0 8px;font-size:11px;line-height:1.3}
+.ledger-page>.ledger-card{padding:11px 13px;border-radius:12px}
+.ledger-card .tx-filterbar{gap:7px 9px;margin-bottom:6px}
+.ledger-card .tx-filterbar>div{min-width:110px}
+.ledger-card .tx-filterbar label{font-size:11px;margin-bottom:3px;line-height:1.25}
+.ledger-card .tx-filterbar input,.ledger-card .tx-filterbar select{height:34px;min-height:34px;font-size:12px;padding:6px 8px}
+.ledger-card .tx-search{min-width:150px!important}
+.ledger-card .tx-filterbar .tx-date{flex:0 1 132px}
+.ledger-card .tx-filterbar .tx-period{flex:0 1 142px}
+.ledger-card .tx-filterbar>.btn{min-height:34px;font-size:12px;padding:6px 10px;border-radius:8px}
+.ledger-card .tx-period-total{padding:0 0 7px;font-size:11px;line-height:1.3}
+.ledger-card #ddsNote{font-size:11px;line-height:1.3;margin-bottom:7px!important}
+.ledger-table thead th{padding:9px 10px}
+.ledger-table tbody td{padding:10px}
+.ledger-table .tx-day-row td{padding:8px 10px!important}
+@media(max-width:1000px){
+ #appShell:not(.hidden):not(.opening):has(.ledger-page.active) .content{padding:12px 14px 16px}
+}
+@media(max-width:680px){
+ .topbar{height:52px;padding:0 10px}.topright{gap:5px}.topright .btn{font-size:10px;padding:6px 7px}
+ .ledger-page>.pagehead{align-items:flex-start;flex-wrap:wrap;gap:8px}
+ .ledger-page>.pagehead .h1{font-size:20px}
+ .ledger-page>.stats>.card{padding:9px 10px}
+ .ledger-page>.stats .statvalue{font-size:19px}
+ .ledger-card .tx-filterbar .tx-date,.ledger-card .tx-filterbar .tx-period{flex:1 1 120px}
+ .ledger-table tbody td{padding:9px 8px}
+}
 </style><meta name="referrer" content="no-referrer"></head>
 <body>
 <section class="login-screen" id="loginScreen">
@@ -244,7 +290,6 @@ html.finance-boot #refreshBtn,html.finance-boot #logoutBtn,html.finance-boot #me
 <main class="main">
  <header class="topbar"><div class="topright"><button class="btn mobilemenu" id="menuBtn" disabled>☰</button><span class="crumb">MAKLER HUB / <b id="crumb">Обзор</b></span></div><div class="topright"><span class="pill" id="syncStatus">● Подключение</span><span class="rolelabel" id="roleLabel"></span><button class="btn" id="refreshBtn" disabled title="Обновить данные">↻ Обновить</button><button class="btn" id="logoutBtn" disabled>Выйти</button></div></header>
  <div class="content">
- <div class="warning">Тестовая общая база Supabase (<strong id="warningRegion">Франкфурт</strong>). Только вымышленные данные и тестовые файлы. Перед рабочим запуском перенесём систему на российский сервер и проверим безопасность.</div>
  <div id="startupPanel" class="finance-startup hidden">
    <div id="startupSkeleton" aria-hidden="true">
      <div class="skeleton-line skeleton-title"></div>
