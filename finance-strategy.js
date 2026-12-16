@@ -1,5 +1,5 @@
 /* Finance strategy: planning only, no ledger mutations except explicit operations. */
-const STRATEGY_FUNDS=[['salary','Зарплата'],['ads','Реклама'],['reserve','Непредвиденные расходы'],['tests','Тесты гипотез']];
+const STRATEGY_FUNDS=[['salary','Зарплата'],['ads','Реклама'],['reserve','Непредвиденные расходы'],['tests','Тесты гипотез'],['tax','Налоги']];
 const STRATEGY_DEFAULT_FIXED=[{id:'salary-plan',name:'Зарплата',category:'Зарплаты и персонал',amount:null},{id:'office-plan',name:'Аренда офиса',category:'Офисные расходы',amount:null}];
 const STRATEGY_SCENARIO_FIELDS=[
  ['baseDeals','Сделок сейчас / месяц',null,0,10000,1],['extraDeals','Дополнительные сделки / месяц',15,0,10000,1],['bonusShare','Доля сделок с «Бонусом», %',null,0,100,.01],
@@ -13,13 +13,13 @@ function strategyNum(v,min=0,max=1e12){if(v===null||v===undefined||v==='')return
 function strategyDefaults(){return Object.fromEntries(STRATEGY_SCENARIO_FIELDS.map(f=>[f[0],f[2]]))}
 function strategyConfig(){
  const raw=state.strategy_config&&typeof state.strategy_config==='object'&&!Array.isArray(state.strategy_config)?state.strategy_config:{};
- const fixed=Array.isArray(raw.fixed)?raw.fixed.filter(x=>x&&typeof x.id==='string'&&typeof x.name==='string'&&typeof x.category==='string').map(x=>({...x,amount:strategyNum(x.amount,0,1e10)})):STRATEGY_DEFAULT_FIXED.map(x=>({...x}));
+ const fixed=Array.isArray(raw.fixed)?raw.fixed.filter(x=>x&&typeof x.id==='string'&&typeof x.name==='string'&&typeof x.category==='string').map(x=>({...x,amount:strategyNum(x.amount,0,1e10),due_day:Number.isInteger(strategyNum(x.due_day,1,31))?Number(x.due_day):null,start_month:/^\d{4}-\d{2}$/.test(x.start_month||'')?x.start_month:null})):STRATEGY_DEFAULT_FIXED.map(x=>({...x}));
  const scenario=strategyDefaults();
  for(const f of STRATEGY_SCENARIO_FIELDS){if(!Object.prototype.hasOwnProperty.call(raw.scenario||{},f[0]))continue;scenario[f[0]]=f[0]==='devMode'?(raw.scenario[f[0]]==='object'?'object':'sqm'):strategyNum(raw.scenario[f[0]],f[3],f[4])}
- const versions=(Array.isArray(raw.fundVersions)?raw.fundVersions:[]).filter(v=>v&&/^\d{4}-\d{2}-\d{2}$/.test(v.date)&&v.rates&&STRATEGY_FUNDS.every(([k])=>strategyNum(v.rates[k],0,100)!==null)&&STRATEGY_FUNDS.reduce((s,[k])=>s+Number(v.rates[k]),0)<=100.000001).map(v=>({date:v.date,rates:Object.fromEntries(STRATEGY_FUNDS.map(([k])=>[k,Number(v.rates[k])]))})).sort((a,b)=>a.date.localeCompare(b.date));
- return {fixed,scenario,fundVersions:versions}
+ const versions=(Array.isArray(raw.fundVersions)?raw.fundVersions:[]).filter(v=>v&&/^\d{4}-\d{2}-\d{2}$/.test(v.date)&&v.rates&&STRATEGY_FUNDS.every(([k])=>strategyNum(v.rates[k]??(k==='tax'?0:null),0,100)!==null)&&STRATEGY_FUNDS.reduce((s,[k])=>s+Number(v.rates[k]??0),0)<=100.000001).map(v=>({date:v.date,rates:Object.fromEntries(STRATEGY_FUNDS.map(([k])=>[k,Number(v.rates[k]??0)]))})).sort((a,b)=>a.date.localeCompare(b.date));
+ return {fixed,scenario,fundVersions:versions,fundTargets:Object.fromEntries(STRATEGY_FUNDS.map(([k])=>[k,strategyNum(raw.fundTargets?.[k],0,1e10)]))}
 }
-function strategyTab(key){for(const id of ['growth','fixed','funds']){$('strategy-'+id).classList.toggle('hidden',id!==key);const b=document.querySelector('[data-strategy-tab="'+id+'"]');b.classList.toggle('primary',key===id);b.setAttribute('aria-pressed',String(key===id))}}
+function strategyTab(key){for(const id of ['growth','fixed','funds']){$('strategy-'+id).classList.toggle('hidden',id!==key);const b=document.querySelector('[data-strategy-tab="'+id+'"]');b.classList.toggle('primary',key===id);b.setAttribute('aria-pressed',String(key===id))}if($('page-strategy').classList.contains('active'))document.querySelectorAll('.navbtn[data-page="strategy"]').forEach(b=>{const active=(b.dataset.strategyLink||'growth')===key;b.classList.toggle('active',active);if(active)$('crumb').textContent=b.textContent.trim()})}
 async function saveStrategyPatch(patch){
  if(!isAdmin())return false;
  return withAction(async()=>{
@@ -37,7 +37,7 @@ function strategyPct(n){return n===null||!Number.isFinite(n)?'—':n.toLocaleStr
 function strategyMonth(id){const el=$(id);if(!el.value)el.value=today().slice(0,7);return el.value}
 function renderStrategyFixed(){
  const c=strategyConfig(),month=strategyMonth('strategyFixedMonth'),groups=new Map();
- $('strategyFixedRows').innerHTML=c.fixed.map((x,i)=>'<tr><td><b>'+esc(x.name)+'</b></td><td>'+esc(x.category)+'</td><td>'+(x.amount===null?'Не задано':money(x.amount))+'</td><td>'+strategyFmt(x.amount===null?null:x.amount*12)+'</td><td><div class="finance-row-actions">'+(isAdmin()?'<button class="btn" onclick="editStrategyFixed('+i+')">Изменить</button><button class="btn" onclick="deleteStrategyFixed('+i+')">Удалить</button>':'')+'</div></td></tr>').join('')||'<tr><td colspan="5" class="empty">Нет статей</td></tr>';
+ $('strategyFixedRows').innerHTML=c.fixed.map((x,i)=>'<tr><td><b>'+esc(x.name)+'</b></td><td>'+esc(x.category)+'</td><td>'+(x.amount===null?'Не задано':money(x.amount))+'</td><td>'+(x.due_day==null?'Не задан':String(x.due_day))+'</td><td>'+strategyFmt(x.amount===null?null:x.amount*12)+'</td><td><div class="finance-row-actions">'+(isAdmin()?'<button class="btn" onclick="editStrategyFixed('+i+')">Изменить</button><button class="btn" onclick="deleteStrategyFixed('+i+')">Удалить</button>':'')+'</div></td></tr>').join('')||'<tr><td colspan="6" class="empty">Нет статей</td></tr>';
  for(const x of c.fixed){let v=groups.get(x.category)||{plan:0,actual:0,missing:false};v.plan+=x.amount||0;v.missing||=x.amount===null;groups.set(x.category,v)}
  for(const t of state.transactions.filter(x=>x.type==='expense'&&!x.cash_only&&x.expense_kind==='fixed'&&x.date.slice(0,7)===month)){let v=groups.get(t.category)||{plan:0,actual:0,missing:false};v.actual+=Number(t.amount);groups.set(t.category,v)}
  $('strategyFixedActual').innerHTML=[...groups].map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+(v.missing?'Не полностью задан':money(v.plan))+'</td><td>'+money(v.actual)+'</td><td class="'+(v.actual>v.plan?'finance-total-red':'')+'">'+(v.missing?'—':signedMoney(v.actual-v.plan))+'</td></tr>').join('')||'<tr><td colspan="4" class="empty">Нет статей</td></tr>';
@@ -47,8 +47,10 @@ function editStrategyFixed(index=-1){
  openFinanceEditor(x?'Изменить постоянный расход':'Новый постоянный расход','Сумма в месяц; фактические платежи остаются в разделе «Расходы».',[
  {key:'name',label:'Статья расходов',value:x?.name||'',required:true,maxLength:120},
  {key:'category',label:'Категория фактических операций',type:'select',options:expenseCats.filter(k=>k!==TAX_PAYMENT_CATEGORY&&k!=='Проценты инвесторам').map(k=>[k,k]),value:x?.category||'Офисные расходы'},
- {key:'amount',label:'В месяц, ₽',type:'number',min:0,max:1e10,step:.01,value:x?.amount??'',required:true}
- ],v=>{const item={id:x?.id||crypto.randomUUID(),name:checkedName(v.name,120),category:v.category,amount:checkedAmount(v.amount,true)};if(index>=0)c.fixed[index]=item;else c.fixed.push(item);return saveStrategyPatch({fixed:c.fixed})})
+ {key:'amount',label:'В месяц, ₽',type:'number',min:0,max:1e10,step:.01,value:x?.amount??'',required:true},
+ {key:'due_day',label:'День оплаты каждого месяца (1–31)',type:'number',min:1,max:31,step:1,value:x?.due_day??'',note:'Без дня оплаты не входит в рассчитанный прогноз кассы.'},
+ {key:'start_month',label:'Начало регулярных платежей',type:'month',value:x?.start_month||today().slice(0,7)}
+ ],v=>{const item={id:x?.id||crypto.randomUUID(),name:checkedName(v.name,120),category:v.category,amount:checkedAmount(v.amount,true),due_day:strategyNum(v.due_day,1,31),start_month:v.start_month||null};if(index>=0)c.fixed[index]=item;else c.fixed.push(item);return saveStrategyPatch({fixed:c.fixed})})
 }
 function deleteStrategyFixed(index){if(!isAdmin()||!confirm('Удалить плановую статью? Фактические операции не изменятся.'))return;const c=strategyConfig();c.fixed.splice(index,1);saveStrategyPatch({fixed:c.fixed})}
 function strategyFundRule(versions,date){return versions.filter(x=>x.date<=date).at(-1)||null}
@@ -56,6 +58,7 @@ function strategyEarned(t){return t.type==='income'&&!t.cash_only&&['Комис�
 function strategyExpenseFund(t){
  if(t.type!=='expense'||t.cash_only)return null;
  if(t.fund_key)return t.fund_key==='none'?null:t.fund_key;
+ if(t.category===TAX_PAYMENT_CATEGORY)return 'tax';
  if(t.category==='Зарплаты и персонал')return 'salary';
  if(t.category==='Маркетинг и реклама')return 'ads';
  if(t.category==='Тесты и гипотезы')return 'tests';
@@ -78,17 +81,17 @@ function strategyFundModel(config,month){
 function renderStrategyFunds(){
  const c=strategyConfig(),month=strategyMonth('strategyFundMonth'),rule=strategyFundRule(c.fundVersions,today()),m=strategyFundModel(c,month);
  $('strategyFundPolicy').innerHTML=rule?'<div class="strategy-fund-rates">'+STRATEGY_FUNDS.map(([k,label])=>'<div class="strategy-fund-rate"><span class="statnote">'+esc(label)+'</span><b>'+strategyPct(rule.rates[k])+'</b></div>').join('')+'</div><p class="statnote">С '+esc(fmtDate(rule.date))+' · Всего '+strategyPct(STRATEGY_FUNDS.reduce((s,[k])=>s+rule.rates[k],0))+' · Нераспределённая доля '+strategyPct(100-STRATEGY_FUNDS.reduce((s,[k])=>s+rule.rates[k],0))+'</p>':'<div class="inline-warning">Укажите проценты и дату начала распределения.</div>';
- $('strategyFundCards').innerHTML=STRATEGY_FUNDS.map(([k,label])=>'<div class="card"><div class="statlabel">'+esc(label)+'</div><div class="statvalue '+(m.data[k].balance<0?'finance-total-red':'')+'">'+money(m.data[k].balance)+'</div><div class="statnote">Расчётный остаток фонда</div></div>').join('');
+ $('strategyFundCards').innerHTML=STRATEGY_FUNDS.map(([k,label])=>{const d=m.data[k],target=cfoFundTarget(c,k,month),gap=target===null?null:Math.max(0,roundMoney(target-d.monthAllocated)),pct=target>0?Math.min(100,Math.max(0,(target-gap)/target*100)):0;return '<div class="card"><div class="statlabel">'+esc(label)+'</div><div class="statvalue '+(d.balance<0?'finance-total-red':'')+'">'+money(d.balance)+'</div><div class="statnote">Остаток фонда · цель '+strategyFmt(target)+'</div><div class="cfo-progress"><span style="width:'+pct+'%"></span></div><div class="statnote">Ещё отложить: '+strategyFmt(gap)+'</div></div>'}).join('');
  $('strategyFundPeriodNote').textContent=c.fundVersions.length?'Учёт с '+fmtDate(c.fundVersions[0].date)+'. Зарезервировано всего: '+money(m.reserved):'Распределение ещё не настроено.';
- $('strategyFundRows').innerHTML=STRATEGY_FUNDS.map(([k,label])=>'<tr><td>'+esc(label)+'</td><td>'+money(m.data[k].monthAllocated)+'</td><td>'+money(m.data[k].monthUsed)+'</td><td class="'+(m.data[k].balance<0?'finance-total-red':'')+'">'+money(m.data[k].balance)+'</td></tr>').join('');
+ $('strategyFundRows').innerHTML=STRATEGY_FUNDS.map(([k,label])=>{const d=m.data[k],target=cfoFundTarget(c,k,month),gap=target===null?null:Math.max(0,roundMoney(target-d.monthAllocated));return '<tr><td>'+esc(label)+'</td><td>'+strategyFmt(target)+'</td><td>'+money(d.monthAllocated)+'</td><td>'+money(d.monthUsed)+'</td><td>'+strategyFmt(gap)+'</td><td class="'+(d.balance<0?'finance-total-red':'')+'">'+money(d.balance)+'</td></tr>'}).join('');
  $('strategyFundSourceCount').textContent=m.rows.length+' поступлений';
- $('strategyFundSources').innerHTML=m.rows.map(({t,alloc,rest})=>'<tr><td>'+financialEventLink({kind:'transaction',id:t.id,label:t.name})+'<div class="statnote">'+fmtDate(t.date)+'</div></td><td>'+money(t.amount)+'</td>'+STRATEGY_FUNDS.map(([k])=>'<td>'+money(alloc[k])+'</td>').join('')+'<td>'+money(rest)+'</td></tr>').join('')||'<tr><td colspan="7" class="empty">Нет начислений за выбранный месяц</td></tr>';
+ $('strategyFundSources').innerHTML=m.rows.map(({t,alloc,rest})=>'<tr><td>'+financialEventLink({kind:'transaction',id:t.id,label:t.name})+'<div class="statnote">'+fmtDate(t.date)+'</div></td><td>'+money(t.amount)+'</td>'+STRATEGY_FUNDS.map(([k])=>'<td>'+money(alloc[k])+'</td>').join('')+'<td>'+money(rest)+'</td></tr>').join('')||'<tr><td colspan="8" class="empty">Нет начислений за выбранный месяц</td></tr>';
 }
 function editStrategyFunds(){
  if(!isAdmin())return;const c=strategyConfig(),last=c.fundVersions.at(-1),rate=last?.rates||{};
  openFinanceEditor('Распределение заработанного дохода','Всего не более 100%. Изменение ставки на новую дату не пересчитывает более ранние поступления.',[
  {key:'date',label:'Начало действия',type:'date',value:today(),required:true,min:last?.date||'2020-01-01',max:today()},
- ...STRATEGY_FUNDS.map(([k,label])=>({key:k,label:label+', %',type:'number',min:0,max:100,step:.01,value:rate[k]??'',required:true}))
+ ...STRATEGY_FUNDS.map(([k,label])=>({key:k,label:label+', %',type:'number',min:0,max:100,step:.01,value:rate[k]??(k==='tax'?0:''),required:true}))
  ],v=>{
   if(!v.date||v.date>today()||last&&v.date<last.date)throw Error('Укажите дату не раньше предыдущего правила и не позже сегодня.');
   const rates=Object.fromEntries(STRATEGY_FUNDS.map(([k])=>[k,strategyNum(v[k],0,100)]));if(Object.values(rates).includes(null)||Object.values(rates).reduce((a,b)=>a+b,0)>100.000001)throw Error('Сумма долей не должна превышать 100%.');
@@ -142,6 +145,7 @@ function renderStrategyForecast(){
  $('strategyInvestorRows').innerHTML=[['Капитал инвесторов',strategyFmt(s.invested)],['Введённая ставка (годовых)',strategyPct(s.investorRate)],['Эквивалент простой месячной ставки',s.investorRate===null?'—':strategyPct(s.investorRate/12)],['В месяц (простые проценты)',val(growth,'interest')],['В квартал',val(growth,'interest',3)],['В год',val(growth,'interest',12)],['Предельная ставка до точки ноль',growth?.beforeInvestor<0?'Даже 0% не покрывает затраты':strategyPct(growth?.rateZero??null)],['Предельная ставка для цели',growth?.beforeInvestor!=null&&s.target!=null&&growth.beforeInvestor<s.target/3?'Цель недостижима даже при 0%':strategyPct(growth?.rateGoal??null)],['Запас прибыли сверх цели',growth?.profit!=null&&s.target!==null?strategyFmt(growth.profit-s.target/3):'—']].map(([k,v])=>strategyMetric(k,v)).join('')+'<p class="statnote">Модель предполагает постоянный долг и простые проценты без капитализации. Потолок ставки — расчёт по сценарию, не обещание доходности и не гарантия выплаты.</p>';
  const salary=c.fixed.filter(x=>x.category==='Зарплаты и персонал').reduce((a,x)=>a+(x.amount||0),0),ads=c.fixed.filter(x=>x.category==='Маркетинг и реклама').reduce((a,x)=>a+(x.amount||0),0),i=growth?.income||0,rule=strategyFundRule(c.fundVersions,today()),remain=growth?.profit!=null&&s.target!==null?Math.max(0,growth.profit-s.target/3):null;
  $('strategySuggestedFunds').innerHTML=[['Доля на зарплату (план / доход)',i>0&&!f.missing?strategyPct(salary/i*100):'—'],['Доля на рекламу (план / доход)',i>0&&!f.missing?strategyPct(ads/i*100):'—'],['Дополнительный резерв / тесты после цели',remain!==null&&i>0?strategyPct(remain/i*100):'—'],['Настроенное распределение',rule?strategyPct(STRATEGY_FUNDS.reduce((n,[k])=>n+rule.rates[k],0)):'Не настроено']].map(([k,v])=>strategyMetric(k,v)).join('');
+ cfoRenderSliders(s,growth,f);
 }
 function strategyUseHistory(){
  const rows=state.bonuses.filter(x=>x.status==='Возвращено'&&!x.reward_unknown&&x.received_at&&x.received_at>=x.issue_date);
