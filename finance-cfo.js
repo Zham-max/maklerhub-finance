@@ -239,10 +239,76 @@ function openPropertyRecord(id){
  go('properties');$('propertySearch').value='';$('propertyShowAll').checked=true;renderCfoProperties();
  const row=$('finance-row-property-'+id);if(row){row.scrollIntoView({behavior:'smooth',block:'center'});row.classList.add('linked-highlight');setTimeout(()=>row.classList.remove('linked-highlight'),2200)}
 }
+
+let propertySelected=new Set(),propertySelectionOwner=null,propertyVisibleIds=[];
+function syncPropertySelection(){
+ const owner=user?.id||null;if(owner!==propertySelectionOwner||!canWrite()){propertySelected.clear();propertySelectionOwner=owner}
+ const valid=new Set(state.bonuses.map(x=>x.id));for(const id of propertySelected)if(!valid.has(id))propertySelected.delete(id);
+ const v=propertyVisibleIds.filter(id=>propertySelected.has(id)).length,count=propertySelected.size,all=valid.size,hidden=count-v;
+ $('propertySelectionCount').textContent='Выбрано: '+count+(hidden?' · вне списка: '+hidden:'');
+ const box=$('propertySelectVisible');box.checked=propertyVisibleIds.length>0&&v===propertyVisibleIds.length;box.indeterminate=v>0&&v<propertyVisibleIds.length;box.disabled=!canWrite()||!propertyVisibleIds.length;
+ $('propertyClearSelection').disabled=!canWrite()||!count;$('propertyBulkSelected').disabled=!canWrite()||!count;$('propertyBulkAll').disabled=!canWrite()||!all;
+ $('propertyBulkAll').textContent='Применить ко всем ('+all+')';
+}
+function togglePropertySelected(id,checked){
+ if(!canWrite())return;if(checked)propertySelected.add(id);else propertySelected.delete(id);
+ const row=$('finance-row-property-'+id);if(row)row.classList.toggle('property-bulk-selected',checked);syncPropertySelection()
+}
+function selectVisibleProperties(checked){if(!canWrite())return;for(const id of propertyVisibleIds){if(checked)propertySelected.add(id);else propertySelected.delete(id)}renderCfoProperties()}
+function clearPropertySelection(){propertySelected.clear();renderCfoProperties()}
+function propertyBulkPatch(v,rows){
+ const patch={};
+ if(v.setDue){const date=v.due||null;if(date&&!propertyCommissionDue({commission_due:date}))throw Error('Укажите корректную дату выплаты.');patch.commission_due=date}
+ if(v.setDeveloper){const name=String(v.developer||'').trim();if(name.length>200)throw Error('Название застройщика слишком длинное.');patch.developer=name}
+ if(v.setAccount){const account=v.account||null;if(account&&!state.accounts.some(a=>a.id===account&&a.active))throw Error('Выберите действующий счёт.');patch.commission_account_id=account}
+ if(v.setRate){
+  const rate=strategyNum(v.rate,0,1e9);if(rate===null||roundMoney(rate)!==rate||!['sqm','object'].includes(v.mode))throw Error('Укажите ставку или фиксированную сумму комиссии (от 0 ₽).');
+  if(v.mode==='sqm'){const missing=rows.filter(x=>{const a=bonusPropertyDetails(x).area;return typeof a!=='number'||!Number.isFinite(a)||a<=0||a>100000});if(missing.length)throw Error('Укажите площадь у объектов: '+missing.slice(0,3).map(x=>x.name).join(', ')+(missing.length>3?' и ещё '+(missing.length-3):'')+'.')}
+  patch.mode=v.mode;patch.rate=rate;
+ }
+ if(!Object.keys(patch).length)throw Error('Отметьте хотя бы один параметр для изменения.');
+ return patch
+}
+function propertyBulkPreview(rows,patch){
+ const before=rows.map(x=>propertyCommissionModel(x)),after=rows.map(x=>propertyCommissionModel({...x,property_details:{...bonusPropertyDetails(x),...patch}}));
+ const total=(items,key)=>roundMoney(items.reduce((n,x)=>n+(x[key]??0),0));
+ return {expectedBefore:total(before,'expected'),expectedAfter:total(after,'expected'),outstandingBefore:total(before,'outstanding'),outstandingAfter:total(after,'outstanding'),unknownAfter:after.filter(x=>x.expected===null).length,booked:before.filter(x=>x.paid>0||x.bookedFuture>0).length}
+}
+function openPropertyBulkEdit(all=false){
+ if(!canWrite()||busy)return;syncPropertySelection();
+ const rows=state.bonuses.filter(x=>all||propertySelected.has(x.id));if(!rows.length)return toast('Выберите объекты.');
+ if(rows.length>1000)return toast('За один раз можно изменить не более 1000 объектов. Используйте выбор.');
+ const items=rows.map(x=>({id:x.id,updated_at:x.updated_at})),scope=all?'Все '+rows.length+' объектов, в том числе скрытые фильтром.':'Выбрано '+rows.length+' объектов'+(rows.some(x=>!propertyVisibleIds.includes(x.id))?', включая скрытые фильтром.':'.');
+ const fields=[
+  {key:'setDue',label:'Изменить ожидаемую дату выплаты',type:'checkbox',value:false},{key:'due',label:'Общая дата выплаты',type:'date',note:'Пустая дата снимет ранее установленный срок.'},
+  {key:'setRate',label:'Изменить условия комиссии',type:'checkbox',value:false},{key:'mode',label:'Способ расчёта комиссии',type:'select',options:[['sqm','Ставка за м²'],['object','Фиксированная сумма за объект']],value:'sqm'},{key:'rate',label:'Ставка / сумма, ₽',type:'number',min:0,max:1e9,step:.01,value:'',placeholder:'Например, 5000'},
+  {key:'setAccount',label:'Изменить денежный счёт выплаты',type:'checkbox',value:false},{key:'account',label:'Денежный счёт',type:'select',options:accountOptions(true,''),value:''},
+  {key:'setDeveloper',label:'Изменить застройщика',type:'checkbox',value:false},{key:'developer',label:'Застройщик',maxLength:200,placeholder:'Название компании'}
+ ];
+ openFinanceEditor('Массовое изменение объектов',scope+' Отметьте только параметры, которые необходимо изменить. Фактические поступления и прочие данные не затрагиваются.',fields,v=>{
+  const patch=propertyBulkPatch(v,rows),p=propertyBulkPreview(rows,patch);
+  const changes=[];if(v.setDue)changes.push('Дата: '+(patch.commission_due?fmtDate(patch.commission_due):'Без даты'));if(v.setRate)changes.push('Комиссия: '+money(patch.rate)+(patch.mode==='sqm'?' / м²':' / объект'));if(v.setAccount)changes.push('Счёт: '+(patch.commission_account_id?accountName(patch.commission_account_id):'Без счёта'));if(v.setDeveloper)changes.push('Застройщик: '+(patch.developer||'Не указан'));
+  let msg='Применить изменения к '+rows.length+' объектам?\n\n'+changes.join('\n');
+  if(v.setRate)msg+='\n\nОжидаемый остаток комиссии: '+money(p.outstandingBefore)+' → '+money(p.outstandingAfter)+(p.booked?'\nПо '+p.booked+' объектам уже имеются поступления; фактические операции сохранятся.':'');
+  if(!confirm(msg))return false;
+  return withAction(async()=>{const result=ensure(await api.rpc('finance_bulk_edit_properties',{p_items:items,p_patch:patch,p_confirm_booked:!!(v.setRate&&p.booked)}));if(!Array.isArray(result)||result.length!==rows.length){await loadState();toast('Изменения переданы. Проверьте обновлённые данные.');return}for(const row of result)mergeServerRow('finance_bonuses',row);propertySelected.clear();redrawConfirmed();toast('Изменено объектов: '+result.length)});
+ },'Применить');
+ const controls=Object.fromEntries(fields.map(f=>[f.key,$('financeEdit-'+f.key)]));
+ if(!controls.setDue)return;
+ const preview=document.createElement('div');preview.className='property-bulk-preview';preview.setAttribute('aria-live','polite');$('financeEditorFields').append(preview);
+ const refresh=()=>{
+  controls.due.disabled=!controls.setDue.checked;controls.mode.disabled=controls.rate.disabled=!controls.setRate.checked;controls.account.disabled=!controls.setAccount.checked;controls.developer.disabled=!controls.setDeveloper.checked;
+  controls.rate.required=controls.setRate.checked;const v=Object.fromEntries(fields.map(f=>[f.key,f.type==='checkbox'?controls[f.key].checked:controls[f.key].value]));
+  try{const patch=propertyBulkPatch(v,rows),p=propertyBulkPreview(rows,patch);preview.classList.remove('invalid');preview.textContent='Объектов: '+rows.length+'\nОжидаемая комиссия: '+money(p.expectedBefore)+' → '+money(p.expectedAfter)+'\nК получению: '+money(p.outstandingBefore)+' → '+money(p.outstandingAfter)+(p.unknownAfter?'\nКомиссия не рассчитана: '+p.unknownAfter:'')+(v.setRate&&p.booked?'\nВнимание: по '+p.booked+' объектам уже внесены поступления.':'')}
+  catch(e){preview.classList.add('invalid');preview.textContent=e.message}
+ };
+ for(const control of Object.values(controls)){control.addEventListener('input',refresh);control.addEventListener('change',refresh)}refresh()
+}
 function renderCfoProperties(){
  const rows=state.bonuses.map(x=>{const m=propertyCommissionModel(x);return {...m,known:!!(m.p.title||m.p.address||m.p.developer||m.p.area||m.expected!==null||m.paid||m.bookedFuture)}}),known=rows.filter(r=>r.known);
  $('propertyCount').textContent=known.length+' / '+rows.length;
  setMoney('propertyExpected',known.reduce((n,r)=>n+(r.expected||0),0));setMoney('propertyPaid',known.reduce((n,r)=>n+r.paid,0));setMoney('propertyOutstanding',known.reduce((n,r)=>n+(r.outstanding||0),0));
  const query=$('propertySearch').value.trim().toLowerCase(),shown=rows.filter(r=>($('propertyShowAll').checked||r.known)&&[r.x.name,r.p.title,r.p.developer,r.p.address].join(' ').toLowerCase().includes(query));
- $('propertyRows').innerHTML=shown.map(({x,p,expected,paid,outstanding,bookedFuture,date,account,unbooked})=>'<tr id="finance-row-property-'+esc(x.id)+'"><td><b>'+esc(x.name)+'</b><div class="statnote">'+esc(p.title||p.address||'Характеристики не заданы')+'</div></td><td>'+esc(p.developer||'—')+'</td><td>'+esc([p.type,p.area?p.area+' м²':'',p.rooms?p.rooms+' комн.':'',p.floor?'этаж '+p.floor:''].filter(Boolean).join(' · ')||'—')+'</td><td>'+strategyFmt(p.price??null)+'</td><td>'+strategyFmt(expected)+'</td><td>'+money(paid)+'<div class="statnote">Осталось: '+strategyFmt(outstanding)+'</div>'+(bookedFuture>0?'<div class="statnote">Записано будущей датой: '+money(bookedFuture)+'</div>':'')+'</td><td>'+(date?fmtDate(date):'<span class="statnote">Не задана</span>')+(date&&date<today()&&unbooked>0?'<div class="finance-pill alert">Просрочено</div>':'')+(account?'<div class="statnote">'+esc(accountName(account))+'</div>':'')+(canWrite()?'<div><button class="finance-link" onclick="editPropertySchedule(\''+esc(x.id)+'\')">'+(date?'Изменить срок':'Указать срок')+'</button></div>':'')+'</td><td>'+bonusPropertyActions(x)+'</td></tr>').join('')||'<tr><td colspan="8" class="empty">Объекты не найдены. Включите сделки без характеристик, чтобы заполнить данные.</td></tr>';
+ propertyVisibleIds=shown.map(r=>r.x.id);syncPropertySelection();
+ $('propertyRows').innerHTML=shown.map(({x,p,expected,paid,outstanding,bookedFuture,date,account,unbooked})=>'<tr id="finance-row-property-'+esc(x.id)+'"'+(propertySelected.has(x.id)?' class="property-bulk-selected"':'')+'><td>'+(canWrite()?'<label class="property-row-check"><input type="checkbox" aria-label="Выбрать объект '+esc(x.name)+'" '+(propertySelected.has(x.id)?'checked':'')+' onchange="togglePropertySelected(\''+esc(x.id)+'\',this.checked)"><b>'+esc(x.name)+'</b></label>':'<b>'+esc(x.name)+'</b>')+'<div class="statnote">'+esc(p.title||p.address||'Характеристики не заданы')+'</div></td><td>'+esc(p.developer||'—')+'</td><td>'+esc([p.type,p.area?p.area+' м²':'',p.rooms?p.rooms+' комн.':'',p.floor?'этаж '+p.floor:''].filter(Boolean).join(' · ')||'—')+'</td><td>'+strategyFmt(p.price??null)+'</td><td>'+strategyFmt(expected)+'</td><td>'+money(paid)+'<div class="statnote">Осталось: '+strategyFmt(outstanding)+'</div>'+(bookedFuture>0?'<div class="statnote">Записано будущей датой: '+money(bookedFuture)+'</div>':'')+'</td><td>'+(date?fmtDate(date):'<span class="statnote">Не задана</span>')+(date&&date<today()&&unbooked>0?'<div class="finance-pill alert">Просрочено</div>':'')+(account?'<div class="statnote">'+esc(accountName(account))+'</div>':'')+(canWrite()?'<div><button class="finance-link" onclick="editPropertySchedule(\''+esc(x.id)+'\')">'+(date?'Изменить срок':'Указать срок')+'</button></div>':'')+'</td><td>'+bonusPropertyActions(x)+'</td></tr>').join('')||'<tr><td colspan="8" class="empty">Объекты не найдены. Включите сделки без характеристик, чтобы заполнить данные.</td></tr>';
 }
