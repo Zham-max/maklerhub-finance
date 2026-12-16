@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#015e6a"><meta name="description" content="MAKLER HUB FINANCE — финансовая система компании">
 <link rel="icon" type="image/png" sizes="48x48" href="./assets/finance-icon-48.png"><link rel="apple-touch-icon" href="./assets/finance-icon-192.png"><link rel="manifest" href="./manifest.json?v=20261216"><title>MAKLER HUB FINANCE</title>
 <script>
@@ -225,6 +225,149 @@ html.finance-boot #refreshBtn,html.finance-boot #logoutBtn,html.finance-boot #me
  .ledger-card .tx-filterbar .tx-date,.ledger-card .tx-filterbar .tx-period{flex:1 1 120px}
  .ledger-table tbody td{padding:9px 8px}
 }
+
+/* Phone-first interaction layer. Desktop keeps the fixed journal layout. */
+.mobile-tabs,.mobile-scrim,.mobile-drawer-close,.mobile-filter-toggle,.mobile-ledger-note{display:none}
+@media(max-width:760px),(max-width:1000px) and (pointer:coarse){
+ :root{--phone-nav-height:62px;--phone-top-height:54px}
+ html{scroll-padding-top:calc(var(--phone-top-height) + env(safe-area-inset-top,0px));scroll-padding-bottom:calc(var(--phone-nav-height) + env(safe-area-inset-bottom,0px))}
+ body{font-size:14px}
+ .shell{display:block}
+ .main{width:100%;min-width:0;overflow:visible}
+ #appShell:not(.hidden):not(.opening):has(.ledger-page.active) .content,.content{
+  width:100%;max-width:100%;padding:12px 12px calc(var(--phone-nav-height) + 20px + env(safe-area-inset-bottom,0px));margin:0 auto;overflow:visible
+ }
+ .topbar{height:calc(var(--phone-top-height) + env(safe-area-inset-top,0px));padding:env(safe-area-inset-top,0px) 10px 0;gap:5px;z-index:9;backdrop-filter:blur(14px)}
+ .topright{gap:5px;min-width:0}.topright:first-child{flex:1;min-width:0}
+ .mobilemenu{display:inline-flex;width:40px;min-width:40px;min-height:40px;font-size:19px!important;padding:4px!important}
+ .crumb{display:block;font-size:10.5px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+ .topright .pill,.rolelabel{display:none}
+ .topright .btn{min-height:40px;font-size:11px;padding:6px 8px;white-space:nowrap}
+ .sidebar{position:fixed;inset:0 auto 0 0;width:min(310px,86vw);height:100vh;height:100dvh;z-index:32;transform:translateX(-108%);transition:transform .25s;box-shadow:15px 0 45px #002b3750;padding:calc(22px + env(safe-area-inset-top,0px)) 14px calc(18px + env(safe-area-inset-bottom,0px));gap:19px;overflow-y:auto;overscroll-behavior:contain}
+ .sidebar.open{transform:translateX(0)}
+ .sidebar .brand{padding-right:30px}
+ .sidebar .company-logo{max-width:205px}
+ .sidebar .navbtn{min-height:46px;font-size:14px;flex-shrink:0}
+ .mobile-drawer-close{display:grid;place-items:center;position:absolute;top:calc(8px + env(safe-area-inset-top,0px));right:9px;border:1px solid #ffffff30;border-radius:11px;width:40px;height:40px;font-size:16px;background:#ffffff12;color:#fff;z-index:2}
+ .mobile-scrim{display:none;position:fixed;inset:0;z-index:31;background:#102e3280;border:0;padding:0}
+ #appShell:has(.sidebar.open) .mobile-scrim{display:block}
+ body:has(#appShell:not(.hidden) .sidebar.open){overflow:hidden}
+ .mobile-tabs{position:fixed;z-index:12;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));height:calc(var(--phone-nav-height) + env(safe-area-inset-bottom,0px));padding:4px 4px calc(4px + env(safe-area-inset-bottom,0px));background:#fff;border-top:1px solid var(--line);box-shadow:0 -5px 22px #103e4510}
+ .mobile-tab{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:1px;min-width:0;border:0;border-radius:10px;background:transparent;color:var(--muted);font-weight:600;padding:4px 1px;touch-action:manipulation}
+ .mobile-tab>span{font-size:23px;line-height:1.05}.mobile-tab>small{font-size:10.5px;line-height:1.2;white-space:nowrap}
+ .mobile-tab.active{background:#e5f1ef;color:#075b65;font-weight:750}
+ #appShell.opening .mobile-tabs,html.finance-boot .mobile-tabs{display:none!important}
+ .pagehead,.ledger-page>.pagehead{flex-wrap:wrap;gap:8px;margin-bottom:10px;align-items:flex-start}
+ .h1,.ledger-page>.pagehead .h1{font-size:22px;line-height:1.2;overflow-wrap:anywhere}
+ .eyebrow{display:none}.sub,.ledger-page>.pagehead .sub{font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+ .pagehead>div:first-child{min-width:0;flex:1 1 100%}
+ .pagehead>.btn{width:100%}
+ .finance-toolbar{width:100%;display:flex;flex-wrap:wrap;justify-content:stretch;gap:8px}
+ .finance-toolbar>.btn{flex:1 1 140px;white-space:normal;text-align:center}
+ #page-dds .finance-toolbar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+ #page-dds .finance-toolbar>.btn:nth-last-child(1){order:-2}
+ #page-dds .finance-toolbar>.btn:nth-last-child(2){order:-1}
+ .btn,.ledger-page>.pagehead .btn{min-height:42px;font-size:13px;border-radius:9px;padding:8px 12px;touch-action:manipulation}
+ .grid.stats,.grid.tax-stats,.grid.treasury-overview,.grid.margin-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
+ .grid.tax-stats .card:last-child:nth-child(odd),.grid.margin-grid .card:last-child:nth-child(odd){grid-column:1/-1}
+ .card{padding:12px;border-radius:12px;min-width:0}
+ .stats .card,.ledger-page>.stats>.card,.tax-stats .card,.treasury-overview .card,.margin-grid .card{padding:10px}
+ .statlabel,.ledger-page>.stats .statlabel{font-size:11.5px;line-height:1.3;overflow-wrap:anywhere}
+ .statvalue,.ledger-page>.stats .statvalue,.margin-card .statvalue{font-size:19px;line-height:1.2;overflow-wrap:anywhere;margin:5px 0 2px}
+ .statnote,.ledger-page>.stats .statnote{font-size:11px;line-height:1.35;overflow-wrap:anywhere}
+ .grid.two,.tax-settings,.team-cols,.formgrid{grid-template-columns:minmax(0,1fr);gap:10px}
+ .cardhead{flex-wrap:wrap;align-items:flex-start;gap:8px;margin-bottom:10px}
+ .cardtitle{font-size:14px}.cardhead>.finance-select{max-width:100%;flex:1 1 auto}
+ .ledger-page>.ledger-card{padding:0;background:transparent;border:0;box-shadow:none;overflow:visible}
+ .ledger-card .mobile-filterbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;align-items:end;margin:0 0 7px;padding:10px;background:#fff;border:1px solid var(--line);border-radius:12px}
+ .ledger-card .mobile-filterbar>.tx-search{grid-column:1;min-width:0!important;max-width:100%}
+ .mobile-filter-toggle{display:inline-flex;grid-column:2;min-height:44px!important;white-space:nowrap;font-size:12px!important;border-radius:9px!important;align-self:end}
+ .mobile-filter-toggle.has-filters{color:#075b65;border-color:#82b5af;background:#e7f3f1}
+ .mobile-filterbar:not(.filters-open)>:not(.tx-search):not(.mobile-filter-toggle){display:none!important}
+ .mobile-filterbar.filters-open>:not(.tx-search):not(.mobile-filter-toggle){grid-column:1/-1;min-width:0!important}
+ .ledger-card .tx-filterbar input,.ledger-card .tx-filterbar select,.field input,.field select,.field textarea,.search,.finance-select{font-size:16px;min-height:44px;height:auto;max-width:100%;min-width:0}
+ .ledger-card .tx-filterbar input,.ledger-card .tx-filterbar select{padding:9px 8px}
+ .ledger-card .tx-filterbar label{font-size:11px;margin-bottom:4px}
+ .ledger-card .tx-period-total{font-size:11px;padding:2px 2px 7px}
+ .ledger-card #ddsNote{font-size:11px;padding:0 2px}
+ .main .tablewrap,.ledger-table{overflow:visible;max-height:none;min-height:0;scrollbar-gutter:auto;overscroll-behavior:auto}
+ .mobile-table{display:block;margin:0;width:100%;max-width:100%;white-space:normal;border:0}
+ .mobile-table thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .mobile-table tbody{display:block;min-width:0}
+ .mobile-table tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px;row-gap:9px;border:1px solid var(--line);border-radius:12px;padding:11px 12px;background:#fff;margin:0 0 8px;min-width:0;align-items:start}
+ .mobile-table tbody td,.ledger-table tbody td{
+  display:flex;flex-direction:column;gap:3px;min-width:0!important;width:auto!important;max-width:none!important;white-space:normal;overflow-wrap:anywhere;border:0!important;padding:0!important;font-size:13px;line-height:1.4
+ }
+ .mobile-table tbody td::before{content:attr(data-mobile-label);display:block;color:var(--muted);font-weight:650;font-size:10px;line-height:1.25;letter-spacing:.015em}
+ .mobile-table tbody td:first-child{grid-column:1/-1;font-size:14px}
+ .mobile-table tbody td:first-child::before{display:none}
+ .mobile-table tbody td:first-child b{font-size:14px;line-height:1.35}
+ .mobile-table tbody td .statnote{max-width:none!important}
+ .mobile-table tbody td[data-mobile-action="true"]{grid-column:1/-1;display:flex;flex-flow:row wrap;align-items:center}
+ .mobile-table tbody td[data-mobile-action="true"]::before,.mobile-table tbody td[data-mobile-label="ДОКУМЕНТЫ"]::before{display:none}
+ .mobile-table tbody td[data-mobile-label="ДОКУМЕНТЫ"]{align-items:flex-start}
+ .mobile-table tbody td[data-mobile-label="ДОКУМЕНТЫ"] .doc-pill{min-height:40px;max-width:100%;white-space:normal;text-align:left}
+ .mobile-table tbody td select,.mobile-table tbody td input{min-height:40px;max-width:100%;width:100%;font-size:14px}
+ .mobile-table .actions,.mobile-table .finance-row-actions{display:flex;flex-wrap:wrap;gap:6px;width:100%}
+ .mobile-table .actions button,.mobile-table .finance-row-actions button,.mobile-table .finance-link{min-height:38px;white-space:normal;max-width:100%;overflow-wrap:anywhere}
+ .mobile-table .iconbtn{min-width:40px;min-height:40px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#f7f9f9;font-size:13px}
+ .mobile-table .iconbtn[title="Редактировать"]::after{content:" Изменить"}
+ .mobile-table .iconbtn[title="Удалить"]{color:#a5534d}
+ .mobile-table .doc-pill{padding:8px;font-size:12px}
+ .mobile-table .finance-pill{white-space:normal;max-width:100%;align-self:flex-start}
+ .mobile-table tbody tr.mobile-span-row{display:block;padding:10px 0;border:0;background:transparent;margin:0 0 5px}
+ .mobile-table tbody tr.mobile-span-row td{display:block!important;grid-column:1/-1;text-align:inherit}
+ .mobile-table tbody tr.mobile-span-row td::before{display:none}
+ .mobile-table tbody tr.mobile-span-row td.empty{text-align:center;padding:26px 8px!important;color:var(--muted)}
+ .mobile-table .tx-day-row{position:sticky;top:calc(var(--phone-top-height) + env(safe-area-inset-top,0px));z-index:4;border-radius:9px!important;background:#e8f1ef!important;padding:8px 10px!important;box-shadow:0 2px 6px #10444a0a}
+ .mobile-table .tx-day-row td{background:transparent!important}
+ .mobile-table .tx-day-heading{gap:4px}.mobile-table .tx-day-title,.mobile-table .tx-day-totals{gap:5px 9px;flex-wrap:wrap}
+ .mobile-table .tx-day-title strong{font-size:12px}.mobile-table .tx-day-title>span,.mobile-table .tx-day-totals>span,.mobile-table .tx-day-totals b{font-size:10.5px}
+ #incomeRows tr:not(.mobile-span-row),#expenseRows tr:not(.mobile-span-row),#movementRows tr:not(.mobile-span-row){grid-template-columns:minmax(0,1fr) minmax(92px,.72fr)}
+ #incomeRows tr:not(.mobile-span-row)>td:first-child,#expenseRows tr:not(.mobile-span-row)>td:first-child,#movementRows tr:not(.mobile-span-row)>td:first-child{grid-column:1;order:1}
+ #incomeRows tr:not(.mobile-span-row)>td:nth-child(4),#expenseRows tr:not(.mobile-span-row)>td:nth-child(4){order:2;align-items:flex-end;text-align:right;font-size:17px;font-weight:750;line-height:1.2}
+ #incomeRows td:nth-child(4)::before,#expenseRows td:nth-child(4)::before{display:none}
+ #incomeRows td:nth-child(2),#expenseRows td:nth-child(2){order:3}
+ #incomeRows td:nth-child(3),#expenseRows td:nth-child(3){order:4;text-align:right;align-items:flex-end}
+ #incomeRows td:nth-child(5),#expenseRows td:nth-child(5){order:5}
+ #incomeRows td:nth-child(6),#expenseRows td:nth-child(6){order:6;grid-column:auto;justify-content:flex-end}
+ #movementRows tr:not(.mobile-span-row)>td:nth-child(4),#movementRows tr:not(.mobile-span-row)>td:nth-child(5){order:2;align-items:flex-end;text-align:right;font-size:16px;font-weight:750}
+ #movementRows tr:not(.mobile-span-row)>td:nth-child(5){color:#a34a45}
+ #movementRows tr:not(.mobile-span-row)>td:nth-child(4)[data-mobile-empty="true"],#movementRows tr:not(.mobile-span-row)>td:nth-child(5)[data-mobile-empty="true"]{display:none}
+ #movementRows td:nth-child(2){order:3}
+ #movementRows td:nth-child(3){order:4}
+ #movementRows td:nth-child(6){order:5}
+ #movementRows td:nth-child(7){order:6;grid-column:auto;justify-content:flex-end}
+ #incomeRows .actions,#expenseRows .actions,#movementRows .actions{justify-content:flex-end}
+ #incomeRows .iconbtn[title="Редактировать"]::after,#expenseRows .iconbtn[title="Редактировать"]::after,#movementRows .iconbtn[title="Редактировать"]::after{content:""}
+ #bonusRows td:nth-child(2),#bonusRows td:nth-child(4),#dealRows td:nth-child(3),#dealRows td:nth-child(5){font-size:15px;font-weight:700}
+ .desktop-ledger-note{display:none!important}
+ .mobile-ledger-note{display:block;color:var(--muted);font-size:12px;margin-top:4px;line-height:1.4;overflow-wrap:anywhere}
+ .mobile-ledger-note summary{color:#086670;font-weight:650;cursor:pointer;padding:5px 0}
+ .mobile-ledger-note>div{padding:4px 0}
+ .modalback{align-items:flex-end;padding:0}
+ .modal{width:100%;max-width:none;max-height:92vh;max-height:calc(100dvh - 12px);border-radius:18px 18px 0 0;padding:14px 14px calc(12px + env(safe-area-inset-bottom,0px));overflow:auto;overscroll-behavior:contain}
+ .modalhead{position:sticky;top:-14px;z-index:2;background:#fff;padding:10px 0 9px;margin:-10px 0 12px;border-bottom:1px solid var(--line)}
+ .modalhead h2{font-size:18px!important}.modalhead .iconbtn{min-width:40px;min-height:40px}
+ #txForm>div:last-child,#fundingForm>div:last-child{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);padding:10px 0 5px;z-index:2}
+ #txForm>div:last-child .btn,#fundingForm>div:last-child .btn{flex:1;min-height:44px}
+ .field{margin-bottom:12px;min-width:0}.field label{font-size:12px}
+ .field input[type=checkbox],.field input[type=radio]{width:20px;height:20px;min-height:20px;flex-shrink:0;margin-right:6px}
+ .finance-dialog{width:100%;max-width:none;max-height:92vh;max-height:calc(100dvh - 10px);margin:auto 0 0;border-radius:18px 18px 0 0;overscroll-behavior:contain}
+ .finance-dialog .dialog-head{position:sticky;top:0;z-index:2;background:white;padding:12px 14px;gap:8px}
+ .finance-dialog .dialog-foot{position:sticky;bottom:0;z-index:2;background:#fff;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px))}
+ .finance-dialog .dialog-foot .btn{flex:1 1 140px;min-height:44px}
+ .finance-editor-fields,.inline-docs-content{padding:14px}
+ .inline-upload-actions .btn{flex:1 1 140px}
+ .doc-buttons{padding-left:0;flex-basis:100%;justify-content:flex-start}
+ .doc-buttons .btn{flex:1 1 100px}
+ .document-item{gap:9px;padding:12px 0}.doc-meta{min-width:0}
+ .document-filter{gap:8px}.document-filter .field{min-width:0;flex-basis:100%}
+ .report-period .field{min-width:120px;max-width:100%}
+ .toast{bottom:calc(var(--phone-nav-height) + 12px + env(safe-area-inset-bottom,0px));right:10px;left:10px;max-width:none;z-index:60}
+ .login-screen{padding:16px}.login-card{max-width:100%;padding:22px}
+ .login-card input{font-size:16px;min-height:46px}
+}
 </style><meta name="referrer" content="no-referrer"></head>
 <body>
 <section class="login-screen" id="loginScreen">
@@ -261,7 +404,7 @@ html.finance-boot #refreshBtn,html.finance-boot #logoutBtn,html.finance-boot #me
   </div>
 </section>
 <div class="shell hidden" id="appShell">
-<aside class="sidebar" id="sidebar" inert>
+<aside class="sidebar" id="sidebar" inert><button class="mobile-drawer-close" id="mobileDrawerClose" type="button" aria-label="Закрыть меню">✕</button>
  <div class="brand"><div class="company-logo" role="img" aria-label="Логотип МАКЛЕР ХАБ"></div><strong id="companyBrand" class="company-name">МАКЛЕР ХАБ</strong><small>FINANCE SYSTEM</small></div>
  <div class="navgroup"><div class="navlabel">УПРАВЛЕНИЕ</div>
  <button class="navbtn active" data-page="overview"><span class="navico">▦</span>Обзор</button>
@@ -288,7 +431,7 @@ html.finance-boot #refreshBtn,html.finance-boot #logoutBtn,html.finance-boot #me
  <div class="sidefoot">MAKLER HUB FINANCE · MVP<br>Управленческий учёт компании</div>
 </aside>
 <main class="main">
- <header class="topbar"><div class="topright"><button class="btn mobilemenu" id="menuBtn" disabled>☰</button><span class="crumb">MAKLER HUB / <b id="crumb">Обзор</b></span></div><div class="topright"><span class="pill" id="syncStatus">● Подключение</span><span class="rolelabel" id="roleLabel"></span><button class="btn" id="refreshBtn" disabled title="Обновить данные">↻ Обновить</button><button class="btn" id="logoutBtn" disabled>Выйти</button></div></header>
+ <header class="topbar"><div class="topright"><button class="btn mobilemenu" id="menuBtn" type="button" disabled aria-label="Открыть меню" aria-controls="sidebar" aria-expanded="false">☰</button><span class="crumb">MAKLER HUB / <b id="crumb">Обзор</b></span></div><div class="topright"><span class="pill" id="syncStatus">● Подключение</span><span class="rolelabel" id="roleLabel"></span><button class="btn" id="refreshBtn" disabled title="Обновить данные">↻ Обновить</button><button class="btn" id="logoutBtn" disabled>Выйти</button></div></header>
  <div class="content">
  <div id="startupPanel" class="finance-startup hidden">
    <div id="startupSkeleton" aria-hidden="true">
@@ -351,13 +494,13 @@ html.finance-boot #refreshBtn,html.finance-boot #logoutBtn,html.finance-boot #me
  <div class="grid margin-grid" id="marginCards"></div>
  <div class="card" style="margin-top:16px"><div class="cardtitle">Сверка результата компании</div><div id="marginReconcile"></div><p class="statnote">Маржа направления = его доход минус назначенные ему прямые расходы. Общие расходы и расчётный налог отдельно, без произвольного распределения между направлениями. Возврат основного капитала не считается выручкой. Для сравнения расходов выбирайте направление в карточке операции.</p></div>
 </section>
-<section class="section ledger-page" id="page-income"><div class="pagehead"><div><div class="eyebrow">ФИНАНСЫ</div><h1 class="h1">Доходы компании</h1><p class="sub">Комиссии, вознаграждения «Бонуса», брони и прочие доходы. Денежные движения без прибыли — в разделе ДДС.</p></div><button class="btn primary" data-write onclick="openTx('income')">＋ Добавить доход</button></div><div class="card ledger-card"><div class="tx-filterbar"><div class="tx-search"><label for="incomeSearch">Поиск</label><input class="search" id="incomeSearch" placeholder="Поиск по операциям…" oninput="renderTx('income')"></div><div class="tx-period"><label for="incomePeriod">Период</label><select id="incomePeriod" class="finance-select"><option value="all">Все даты</option><option value="today">Сегодня</option><option value="month">Этот месяц</option><option value="lastmonth">Прошлый месяц</option><option value="custom">Свой период</option></select></div><div class="tx-date"><label for="incomeFrom">С даты</label><input id="incomeFrom" type="date"></div><div class="tx-date"><label for="incomeTo">По дату</label><input id="incomeTo" type="date"></div><button class="btn tx-clear-period" type="button" onclick="setTxPeriod('income','all')">Сбросить даты</button></div><div class="tx-period-total statnote" id="incomeTotal" role="status" aria-live="polite"></div><div class="tablewrap ledger-table" tabindex="0" role="region" aria-label="Журнал доходов"><table><thead><tr><th>НАЗВАНИЕ</th><th>КАТЕГОРИЯ</th><th>ДАТА</th><th>СУММА</th><th>ДОКУМЕНТЫ</th><th>ДЕЙСТВИЯ</th></tr></thead><tbody id="incomeRows"></tbody></table></div></div></section>
- <section class="section ledger-page" id="page-expenses"><div class="pagehead"><div><div class="eyebrow">ФИНАНСЫ</div><h1 class="h1">Расходы компании</h1><p class="sub">Операционные расходы, возвраты броней и прочие затраты компании. Выдачи займов и переводы — в ДДС.</p></div><button class="btn primary" data-write onclick="openTx('expense')">＋ Добавить расход</button></div><div class="grid stats"><div class="card"><div class="statlabel">Расходы за период</div><div class="statvalue" id="expAll">0 ₽</div></div><div class="card"><div class="statlabel">Маркетинг</div><div class="statvalue" id="expMarketing">0 ₽</div></div><div class="card"><div class="statlabel">Постоянные</div><div class="statvalue" id="expFixed">0 ₽</div></div><div class="card"><div class="statlabel">Непредвиденные</div><div class="statvalue" id="expUnexpected">0 ₽</div></div></div><div class="card ledger-card"><div class="tx-filterbar"><div class="tx-search"><label for="expenseSearch">Поиск</label><input class="search" id="expenseSearch" placeholder="Поиск по операциям…" oninput="renderTx('expense')"></div><div class="tx-period"><label for="expensePeriod">Период</label><select id="expensePeriod" class="finance-select"><option value="all">Все даты</option><option value="today">Сегодня</option><option value="month">Этот месяц</option><option value="lastmonth">Прошлый месяц</option><option value="custom">Свой период</option></select></div><div class="tx-date"><label for="expenseFrom">С даты</label><input id="expenseFrom" type="date"></div><div class="tx-date"><label for="expenseTo">По дату</label><input id="expenseTo" type="date"></div><button class="btn tx-clear-period" type="button" onclick="setTxPeriod('expense','all')">Сбросить даты</button></div><div class="tx-period-total statnote" id="expenseTotal" role="status" aria-live="polite"></div><div class="tablewrap ledger-table" tabindex="0" role="region" aria-label="Журнал расходов"><table><thead><tr><th>РАСХОД</th><th>КАТЕГОРИЯ</th><th>ДАТА</th><th>СУММА</th><th>ДОКУМЕНТЫ</th><th>ДЕЙСТВИЯ</th></tr></thead><tbody id="expenseRows"></tbody></table></div></div></section>
+<section class="section ledger-page" id="page-income"><div class="pagehead"><div><div class="eyebrow">ФИНАНСЫ</div><h1 class="h1">Доходы компании</h1><p class="sub">Комиссии, вознаграждения «Бонуса», брони и прочие доходы. Денежные движения без прибыли — в разделе ДДС.</p></div><button class="btn primary" data-write onclick="openTx('income')">＋ Добавить доход</button></div><div class="card ledger-card"><div class="tx-filterbar mobile-filterbar" id="incomeFilterbar"><div class="tx-search"><label for="incomeSearch">Поиск</label><input class="search" id="incomeSearch" placeholder="Поиск по операциям…" oninput="renderTx('income')"></div><button class="btn mobile-filter-toggle" id="incomeFilterToggle" type="button" aria-expanded="false" aria-controls="incomeFilterbar" onclick="toggleMobileFilters('income')">Фильтры</button><div class="tx-period"><label for="incomePeriod">Период</label><select id="incomePeriod" class="finance-select"><option value="all">Все даты</option><option value="today">Сегодня</option><option value="month">Этот месяц</option><option value="lastmonth">Прошлый месяц</option><option value="custom">Свой период</option></select></div><div class="tx-date"><label for="incomeFrom">С даты</label><input id="incomeFrom" type="date"></div><div class="tx-date"><label for="incomeTo">По дату</label><input id="incomeTo" type="date"></div><button class="btn tx-clear-period" type="button" onclick="setTxPeriod('income','all')">Сбросить даты</button></div><div class="tx-period-total statnote" id="incomeTotal" role="status" aria-live="polite"></div><div class="tablewrap ledger-table" tabindex="0" role="region" aria-label="Журнал доходов"><table><thead><tr><th>НАЗВАНИЕ</th><th>КАТЕГОРИЯ</th><th>ДАТА</th><th>СУММА</th><th>ДОКУМЕНТЫ</th><th>ДЕЙСТВИЯ</th></tr></thead><tbody id="incomeRows"></tbody></table></div></div></section>
+ <section class="section ledger-page" id="page-expenses"><div class="pagehead"><div><div class="eyebrow">ФИНАНСЫ</div><h1 class="h1">Расходы компании</h1><p class="sub">Операционные расходы, возвраты броней и прочие затраты компании. Выдачи займов и переводы — в ДДС.</p></div><button class="btn primary" data-write onclick="openTx('expense')">＋ Добавить расход</button></div><div class="grid stats"><div class="card"><div class="statlabel">Расходы за период</div><div class="statvalue" id="expAll">0 ₽</div></div><div class="card"><div class="statlabel">Маркетинг</div><div class="statvalue" id="expMarketing">0 ₽</div></div><div class="card"><div class="statlabel">Постоянные</div><div class="statvalue" id="expFixed">0 ₽</div></div><div class="card"><div class="statlabel">Непредвиденные</div><div class="statvalue" id="expUnexpected">0 ₽</div></div></div><div class="card ledger-card"><div class="tx-filterbar mobile-filterbar" id="expenseFilterbar"><div class="tx-search"><label for="expenseSearch">Поиск</label><input class="search" id="expenseSearch" placeholder="Поиск по операциям…" oninput="renderTx('expense')"></div><button class="btn mobile-filter-toggle" id="expenseFilterToggle" type="button" aria-expanded="false" aria-controls="expenseFilterbar" onclick="toggleMobileFilters('expense')">Фильтры</button><div class="tx-period"><label for="expensePeriod">Период</label><select id="expensePeriod" class="finance-select"><option value="all">Все даты</option><option value="today">Сегодня</option><option value="month">Этот месяц</option><option value="lastmonth">Прошлый месяц</option><option value="custom">Свой период</option></select></div><div class="tx-date"><label for="expenseFrom">С даты</label><input id="expenseFrom" type="date"></div><div class="tx-date"><label for="expenseTo">По дату</label><input id="expenseTo" type="date"></div><button class="btn tx-clear-period" type="button" onclick="setTxPeriod('expense','all')">Сбросить даты</button></div><div class="tx-period-total statnote" id="expenseTotal" role="status" aria-live="polite"></div><div class="tablewrap ledger-table" tabindex="0" role="region" aria-label="Журнал расходов"><table><thead><tr><th>РАСХОД</th><th>КАТЕГОРИЯ</th><th>ДАТА</th><th>СУММА</th><th>ДОКУМЕНТЫ</th><th>ДЕЙСТВИЯ</th></tr></thead><tbody id="expenseRows"></tbody></table></div></div></section>
  <section class="section ledger-page" id="page-dds">
  <div class="pagehead"><div><div class="eyebrow">КАЗНАЧЕЙСТВО</div><h1 class="h1">Движение денежных средств</h1><p class="sub">Единый журнал всех поступлений, выплат, выдач и возвратов финансирования и переводов между счетами.</p></div><div class="finance-toolbar"><button class="btn" onclick="exportDds()">Экспорт CSV</button><button class="btn" data-write onclick="editTransfer()">Перевод</button><button class="btn" data-write onclick="openTx('expense',true)">− Выплата</button><button class="btn primary" data-write onclick="openTx('income',true)">＋ Поступление</button></div></div>
  <div class="grid stats"><div class="card"><div id="ddsInLabel" class="statlabel">Внешние поступления</div><div class="statvalue positive" id="ddsIn">0 ₽</div></div><div class="card"><div id="ddsOutLabel" class="statlabel">Внешние выплаты</div><div class="statvalue" id="ddsOut">0 ₽</div></div><div class="card"><div class="statlabel">Чистый денежный поток</div><div class="statvalue" id="ddsNet">0 ₽</div></div><div class="card"><div class="statlabel">Расчётный остаток</div><div class="statvalue" id="ddsBalance">—</div><div class="statnote" id="ddsBalanceNote"></div></div></div>
- <div class="card ledger-card"><div class="tx-filterbar">
- <div class="tx-search"><label for="ddsSearch">Поиск</label><input class="search" id="ddsSearch" placeholder="Назначение, контрагент…"></div>
+ <div class="card ledger-card"><div class="tx-filterbar mobile-filterbar" id="ddsFilterbar">
+ <div class="tx-search"><label for="ddsSearch">Поиск</label><input class="search" id="ddsSearch" placeholder="Назначение, контрагент…"></div><button class="btn mobile-filter-toggle" id="ddsFilterToggle" type="button" aria-expanded="false" aria-controls="ddsFilterbar" onclick="toggleMobileFilters('dds')">Фильтры</button>
  <div><label for="movementAccount">Счёт</label><select id="movementAccount" class="finance-select"><option value="all">Все счета</option><option value="none">Без счёта</option></select></div>
  <div><label for="ddsClass">Учёт</label><select id="ddsClass"><option value="all">Все движения</option><option value="income">Доходы</option><option value="expense">Расходы</option><option value="cash">Только ДДС</option><option value="transfer">Переводы</option></select></div>
  <div><label for="ddsSide">Направление</label><select id="ddsSide"><option value="all">Приход и расход</option><option value="in">Поступления</option><option value="out">Выплаты</option></select></div>
@@ -392,12 +535,12 @@ html.finance-boot #refreshBtn,html.finance-boot #logoutBtn,html.finance-boot #me
  </section>
  <section class="section" id="page-settings"><div class="pagehead"><div><div class="eyebrow">СИСТЕМА</div><h1 class="h1">Настройки</h1><p class="sub">Параметры тестовой финансовой системы.</p></div></div><div class="card"><div class="field"><label for="companyName">Название компании</label><input id="companyName" maxlength="240" value="МАКЛЕР ХАБ"></div><button class="btn primary" data-admin onclick="saveSettings()">Сохранить настройки</button><hr style="border:0;border-top:1px solid var(--line);margin:22px 0"><div class="cardtitle">Управленческий налоговый расчёт</div><p class="statnote">Настройка общая для команды. Пустая ставка означает, что расчёт не выполнен.</p><div class="grid tax-settings"><div class="field"><label for="taxBaseSetting">Налоговая база</label><select id="taxBaseSetting"><option value="income">Учтённые доходы</option><option value="profit">Положительная разница доходов и операционных расходов</option></select></div><div class="field"><label for="taxRateSetting">Ставка, %</label><input id="taxRateSetting" type="number" min="0" max="100" step="0.01" placeholder="Не задана"></div></div><button class="btn primary" data-admin onclick="saveTaxSettings()">Сохранить налоговые настройки</button><hr style="border:0;border-top:1px solid var(--line);margin:22px 0"><div class="field"><label>Фирменный логотип</label><div class="company-logo logo-preview" role="img" aria-label="Логотип МАКЛЕР ХАБ"></div><div class="statnote">Единый фирменный логотип для всех пользователей.</div></div><hr style="border:0;border-top:1px solid var(--line);margin:22px 0"><button class="btn" data-admin onclick="downloadBackup()">Экспорт текущих тестовых записей (JSON)</button><p class="statnote">JSON-экспорт не заменяет полноценную резервную копию базы и хранилища.</p></div><div class="card" style="margin-top:16px"><div class="cardhead"><div><div class="cardtitle">Скорость соединения с базой</div><div class="statnote">Тест из вашего браузера · без записи данных</div></div><button class="btn" id="connectionTest" type="button">Проверить скорость</button></div><div id="connectionResult" class="muted" role="status" aria-live="polite">Нажмите для замера времени ответа сервера.</div></div><div class="card" style="margin-top:16px" data-admin><div class="cardhead"><div class="cardtitle">Журнал последних изменений</div><button class="btn" onclick="loadAudit()">Загрузить журнал</button></div><div id="auditRows" class="muted">Нажмите «Загрузить журнал».</div></div></section>
  </div>
-</main></div>
+</main><button class="mobile-scrim" type="button" id="mobileScrim" aria-label="Закрыть меню" tabindex="-1"></button><nav class="mobile-tabs" aria-label="Быстрая навигация"><button type="button" class="mobile-tab active" data-page="overview" aria-current="page"><span aria-hidden="true">▦</span><small>Обзор</small></button><button type="button" class="mobile-tab" data-page="income"><span aria-hidden="true">↙</span><small>Доходы</small></button><button type="button" class="mobile-tab" data-page="expenses"><span aria-hidden="true">↗</span><small>Расходы</small></button><button type="button" class="mobile-tab" data-page="dds"><span aria-hidden="true">⇄</span><small>ДДС</small></button><button type="button" class="mobile-tab" id="mobileMore" aria-controls="sidebar" aria-expanded="false"><span aria-hidden="true">☰</span><small>Ещё</small></button></nav></div>
 <dialog id="inlineDocsDialog" class="finance-dialog inline-docs-dialog" aria-labelledby="inlineDocsTitle"><div class="dialog-head"><div><h2 id="inlineDocsTitle">Документы записи</h2><p id="inlineDocLink" class="statnote"></p></div><button type="button" class="iconbtn" id="inlineDocClose" aria-label="Закрыть">✕</button></div><div class="inline-docs-content"><div id="inlineUploadForm" data-write><div class="field"><label for="inlineFileInput">Прикрепить чеки или документы (PDF, JPG, PNG, WebP · до 10 МБ каждый)</label><input id="inlineFileInput" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp"></div><div class="inline-upload-actions"><button class="btn primary" type="button" id="inlineUploadDocs">Загрузить в базу</button><button class="btn hidden" type="button" id="inlineCancelUpload">Отменить загрузку</button></div><progress id="inlineUploadProgress" class="hidden" max="100" value="0" aria-label="Ход загрузки файла" style="width:100%;height:9px;display:block;margin-top:12px;accent-color:#1b555c;border-radius:6px"></progress><div id="inlineUploadStatus" class="statnote" role="status" aria-live="polite" style="min-height:1.6em;margin-top:10px">Выберите тестовые файлы.</div><hr style="border:0;border-top:1px solid var(--line);margin:18px 0"></div><div class="cardtitle" id="inlineDocCount">Прикреплённые документы</div><div id="inlineFileList"></div></div></dialog>
 <dialog id="previewDialog" class="finance-dialog preview-dialog"><div class="dialog-head"><div><h2 id="previewName">Документ</h2><p id="previewLink" class="statnote"></p></div><button class="iconbtn" id="previewClose" aria-label="Закрыть">✕</button></div><div id="previewBody" class="preview-body"></div><div class="dialog-foot"><span id="previewStatus" class="statnote" role="status">Загрузка…</span><button class="btn primary" id="previewDownload" disabled>Скачать</button></div></dialog>
 <dialog id="relinkDialog" class="finance-dialog relink-dialog"><div class="dialog-head"><div><h2>Привязка документа</h2><p id="relinkName" class="statnote"></p></div><button class="iconbtn" id="relinkClose" aria-label="Закрыть">✕</button></div><div class="field" style="padding:20px"><label for="relinkSelect">Связанная запись</label><select id="relinkSelect"></select></div><div class="dialog-foot"><button class="btn primary" id="relinkSave">Сохранить привязку</button></div></dialog>
 <div class="modalback" id="modal"><div class="modal"><div class="modalhead"><h2 id="modalTitle" style="margin:0;font-size:19px">Новая операция</h2><button class="iconbtn" onclick="closeModal()">✕</button></div><form id="txForm"><input type="hidden" id="txId"><div class="formgrid"><div class="field"><label for="txType">Движение</label><select id="txType"><option value="income">Поступление денег</option><option value="expense">Выплата денег</option></select></div><div class="field"><label>Дата</label><input id="txDate" type="date" required></div></div><div class="field"><label>Название / назначение</label><input id="txName" maxlength="240" required placeholder="Например, реклама или комиссия по сделке"></div><div class="formgrid"><div class="field"><label>Категория</label><select id="txCategory" required></select></div><div class="field"><label>Сумма, ₽</label><input id="txAmount" type="number" min=".01" step=".01" required></div></div><div class="formgrid"><div class="field"><label for="txAccount">Денежный счёт</label><select id="txAccount"><option value="">Без счёта</option></select></div><div class="field"><label for="txDirection">Направление</label><select id="txDirection"><option value="general">Общее</option><option value="commission">Сделки и комиссии</option><option value="bonus">Программа «Бонус»</option></select></div></div><p class="statnote">Назначьте счёт для учёта остатка и направление для анализа прямых расходов.</p><input type="checkbox" id="txCashOnly" hidden aria-hidden="true" tabindex="-1"><div class="inline-warning" id="txAccountingNote" role="status" aria-live="polite"></div><div class="field" id="expenseKindField"><label for="txExpenseKind">Вид расхода</label><select id="txExpenseKind"><option value="variable">Переменный</option><option value="fixed">Постоянный</option><option value="unexpected">Непредвиденный</option></select></div><div class="field"><label>Контрагент / проект</label><input id="txParty" maxlength="240" placeholder="Клиент, застройщик, подрядчик…"></div><div class="field"><label>Комментарий</label><textarea id="txNote" maxlength="4000" rows="2"></textarea></div><div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" onclick="closeModal()">Отмена</button><button class="btn primary" type="submit">Сохранить</button></div></form></div></div>
 <div class="modalback" id="fundingModal"><div class="modal"><div class="modalhead"><h2 id="fundingTitle" style="font-size:19px;margin:0">Новая запись</h2><button class="iconbtn" onclick="closeFunding()">✕</button></div><form id="fundingForm"><input type="hidden" id="fundingId"><div class="field"><label id="fundingNameLabel" for="fundingName">Название</label><input id="fundingName" maxlength="240" required placeholder="Вымышленная тестовая запись"></div><div id="fundingAgentGroup" class="formgrid"><div class="field"><label for="fundingAgent">Риелтор / тестовый код</label><input id="fundingAgent" maxlength="240"></div><div class="field"><label for="fundingDeveloper">Застройщик / тестовый код</label><input id="fundingDeveloper" maxlength="240"></div></div><div id="fundingDealFields"><div class="field"><label for="fundingFeeMode">Способ расчёта комиссии</label><select id="fundingFeeMode"><option value="percent">От стоимости квартиры, %</option><option value="manual">Фиксированная сумма, ₽</option></select></div><div class="formgrid" id="fundingPercentFields"><div class="field"><label for="fundingPrice">Стоимость квартиры, ₽</label><input id="fundingPrice" type="number" min=".01" max="999999999999.99" step=".01" placeholder="10000000" inputmode="decimal"></div><div class="field"><label for="fundingPercent">Комиссия компании, %</label><input id="fundingPercent" type="number" min="0" max="100" step=".0001" value=".75" inputmode="decimal"></div></div></div><div class="field hidden" id="fundingBonusModeField"><label for="fundingBonusMode">Способ расчёта вознаграждения</label><select id="fundingBonusMode"><option value="fixed">Фиксированная сумма, ₽</option><option value="percent">Процент от финансирования, %</option><option value="unknown">Вознаграждение ещё не уточнено</option></select></div><div class="formgrid"><div class="field"><label id="fundingAmountLabel" for="fundingAmount">Сумма</label><input id="fundingAmount" type="number" min="0" step=".01" max="99999999999999.99" required></div><div class="field" id="fundingRateField"><label id="fundingRateLabel" for="fundingRate">Комиссия</label><input id="fundingRate" type="number" min="0" step=".01" inputmode="decimal" required></div><div class="field hidden" id="fundingExactRewardField"><label for="fundingExactReward">Вознаграждение, ₽</label><input id="fundingExactReward" type="number" min="0" step=".01" max="99999999999999.99" inputmode="decimal" placeholder="Введите сумму в рублях"></div><div class="field"><label for="fundingIssued">Дата выдачи</label><input id="fundingIssued" type="date" required></div><div class="field"><label for="fundingDue">Срок возврата</label><input id="fundingDue" type="date"></div></div><div class="formgrid"><div class="field"><label for="fundingIssueAccount">Счёт выдачи</label><select id="fundingIssueAccount"><option value="">Без счёта</option></select></div><div class="field"><label for="fundingReturnAccount">Ожидаемый счёт возврата</label><select id="fundingReturnAccount"><option value="">Без счёта</option></select></div></div><div class="field" id="fundingBonusExtra"><label for="fundingLedgerNote">Примечание</label><textarea id="fundingLedgerNote" maxlength="4000" rows="2"></textarea></div><div class="funding-summary" aria-live="polite"><div><span id="fundingPrincipalLabel">Основная сумма</span><b id="fundingPrincipal">0 ₽</b></div><div><span>Ожидаемый доход компании</span><b class="positive" id="fundingIncome">0 ₽</b></div><div><span>Всего к возврату</span><b id="fundingTotal">0 ₽</b></div><p id="fundingSummaryNote" class="statnote">Возврат собственных средств не является доходом.</p></div><div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" type="button" onclick="closeFunding()">Отмена</button><button type="submit" class="btn primary">Сохранить</button></div></form></div></div><dialog id="financeEditor" class="finance-dialog finance-editor"><form id="financeEditorForm"><div class="dialog-head"><div><h2 id="financeEditorTitle">Редактирование</h2><p class="statnote" id="financeEditorNote"></p></div><button type="button" class="iconbtn" id="financeEditorClose" aria-label="Закрыть">✕</button></div><div id="financeEditorFields" class="finance-editor-fields"></div><div class="dialog-foot"><span class="statnote" id="financeEditorError" role="status"></span><button type="submit" class="btn primary" id="financeEditorSave">Сохранить</button></div></form></dialog><div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0"></script>
-<script defer src="./finance-cloud.js?v=20261216-dds-ledger"></script>
+<script defer src="./finance-cloud.js?v=20261216-mobile-finance"></script>
 </body></html>

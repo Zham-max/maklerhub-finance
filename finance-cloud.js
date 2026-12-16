@@ -162,7 +162,7 @@ function showLogin(message=''){
   clearStartup();clearTeamView();setRegistrationMode(false);
   $('restorePanel').classList.add('hidden');
   $('loginScreen').classList.remove('hidden');$('appShell').classList.add('hidden');$('loginError').textContent=message;
-  $('loginPassword').value='';closeModal();closeFunding();
+  $('loginPassword').value='';closeModal();closeFunding();closeMobileMenu();for(const type of ['income','expense','dds']){$(type+'Filterbar').classList.remove('filters-open');syncMobileFilterButton(type);}
 }
 const PAGE_IDS=['overview','deals','bonus','capital','accounts','calendar','income','expenses','dds','calculator','reports','budget','profitability','documents','team','settings'];
 function savedPage(){
@@ -493,7 +493,7 @@ function renderBonus(){
   const a=state.bonuses.slice().sort((a,b)=>b.issue_date.localeCompare(a.issue_date)),pending=a.filter(x=>x.status!=='Возвращено');
   $('bonusRateWarning').classList.toggle('hidden',!pending.some(x=>x.reward_unknown));
   $('bonusIssued').textContent=money(sum(a));$('bonusExpected').textContent=money(sum(pending.map(x=>({amount:x.amount+x.reward}))));$('bonusIncome').textContent=money(sum(pending.map(x=>({amount:x.reward}))));$('bonusCount').textContent=pending.length;
-  $('bonusRows').innerHTML=a.map(x=>'<tr id="finance-row-bonus-'+esc(x.id)+'"><td><b>'+esc(x.name)+'</b><div class="statnote">'+fmtDate(x.issue_date)+' · Выдача: '+esc(accountName(x.issue_account_id))+'</div>'+(x.ledger_note?'<div class="statnote">'+esc(x.ledger_note)+'</div>':'')+'</td><td>'+money(x.amount)+'</td><td>'+(x.reward_unknown?'<span class="finance-pill alert">Не указано</span>':x.reward_exact!=null?'Сумма: '+money(x.reward):x.rate+'% · '+money(x.reward))+'</td><td>'+money(x.amount+x.reward)+(x.reward_unknown?'<div class="statnote">Только основной долг</div>':'')+'</td><td>'+esc(x.due)+'</td><td>'+statusControl('bonus',x)+'</td><td>'+docCell('bonus',x.id)+'</td><td>'+fundActions('bonus',x)+'</td></tr>').join('')||'<tr><td colspan="8" class="empty">Финансирований пока нет</td></tr>';
+  $('bonusRows').innerHTML=a.map(x=>'<tr id="finance-row-bonus-'+esc(x.id)+'"><td><b>'+esc(x.name)+'</b><div class="statnote">'+fmtDate(x.issue_date)+' · Выдача: '+esc(accountName(x.issue_account_id))+'</div>'+(x.ledger_note?'<div class="statnote desktop-ledger-note">'+esc(x.ledger_note)+'</div><details class="mobile-ledger-note"><summary>Примечание</summary><div>'+esc(x.ledger_note)+'</div></details>':'')+'</td><td>'+money(x.amount)+'</td><td>'+(x.reward_unknown?'<span class="finance-pill alert">Не указано</span>':x.reward_exact!=null?'Сумма: '+money(x.reward):x.rate+'% · '+money(x.reward))+'</td><td>'+money(x.amount+x.reward)+(x.reward_unknown?'<div class="statnote">Только основной долг</div>':'')+'</td><td>'+esc(x.due)+'</td><td>'+statusControl('bonus',x)+'</td><td>'+docCell('bonus',x.id)+'</td><td>'+fundActions('bonus',x)+'</td></tr>').join('')||'<tr><td colspan="8" class="empty">Финансирований пока нет</td></tr>';
 }
 async function saveCapital(){if(!isAdmin())return;const capital=Number($('capitalInput').value);if(!Number.isFinite(capital)||capital<0)return toast('Введите корректный капитал');await withAction(async()=>{mergeSettings(ensure(await api.from('finance_settings').update({capital}).eq('id',1).select(SETTINGS_FIELDS).single()));redrawConfirmed();toast('Капитал обновлён')})}
 async function saveSettings(){if(!isAdmin())return;const company_name=$('companyName').value.trim();if(!company_name)return toast('Введите название');await withAction(async()=>{mergeSettings(ensure(await api.from('finance_settings').update({company_name}).eq('id',1).select(SETTINGS_FIELDS).single()));redrawConfirmed();toast('Настройки сохранены')})}
@@ -817,7 +817,54 @@ async function loadAudit(){
   await withAction(async()=>{const rows=ensure(await api.from('finance_audit_log').select('table_name,operation,happened_at,row_key').order('id',{ascending:false}).limit(30));$('auditRows').innerHTML=rows.map(r=>'<div class="docrow"><span>'+esc(({finance_transactions:'Операции',finance_deals:'Сделки',finance_bonuses:'Бонус',finance_settings:'Настройки',finance_documents:'Документы',finance_members:'Сотрудники',finance_accounts:'Денежные счета',finance_planned_payments:'Платёжный календарь',finance_budgets:'Бюджет',finance_transfers:'Переводы',finance_import_review:'Сверка журнала'})[r.table_name]||r.table_name)+' · '+esc(({INSERT:'Создание',UPDATE:'Изменение',DELETE:'Удаление'})[r.operation])+'</span><small>'+esc(new Date(r.happened_at).toLocaleString('ru-RU'))+'</small></div>').join('')||'Нет изменений';toast('Журнал обновлён')});
 }
 function toast(t){let e=document.getElementById('toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),2400)}
-function go(page){if(!PAGE_IDS.includes(page)||(page==='team'&&!isAdmin()))return;if(user)sessionStore.setItem(FINANCE_PAGE_KEY,JSON.stringify({uid:user.id,page}));document.querySelectorAll('.section').forEach(x=>x.classList.remove('active'));document.getElementById('page-'+page).classList.add('active');document.querySelectorAll('.navbtn').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=document.querySelector('[data-page="'+page+'"]').textContent.trim();document.getElementById('sidebar').classList.remove('open');if(page==='team')loadTeam()}
+const mobileViewport=window.matchMedia('(max-width: 760px), (max-width: 1000px) and (pointer: coarse)');
+function syncMobileNavigation(page){
+ const tabs=[...document.querySelectorAll('.mobile-tab[data-page]')],direct=tabs.some(t=>t.dataset.page===page);
+ for(const tab of tabs){const active=tab.dataset.page===page;tab.classList.toggle('active',active);if(active)tab.setAttribute('aria-current','page');else tab.removeAttribute('aria-current')}
+ $('mobileMore').classList.toggle('active',!direct);
+}
+function closeMobileMenu(restoreFocus=false){
+ const side=$('sidebar'),wasOpen=side.classList.contains('open');side.classList.remove('open');
+ $('menuBtn').setAttribute('aria-expanded','false');$('mobileMore').setAttribute('aria-expanded','false');
+ if(user&&role&&!$('appShell').classList.contains('opening'))side.inert=mobileViewport.matches;
+ if(restoreFocus&&wasOpen&&mobileViewport.matches)$('menuBtn').focus({preventScroll:true});
+}
+function toggleMobileMenu(){
+ if(!user||!role||$('appShell').classList.contains('opening'))return;
+ const side=$('sidebar');if(side.classList.contains('open')){closeMobileMenu(true);return}
+ side.inert=false;side.classList.add('open');$('menuBtn').setAttribute('aria-expanded','true');$('mobileMore').setAttribute('aria-expanded','true');$('mobileDrawerClose').focus({preventScroll:true});
+}
+function syncMobileFilterButton(type){
+ const bar=$(type+'Filterbar'),btn=$(type+'FilterToggle');if(!bar||!btn)return;
+ let count=($(type+'From').value||$(type+'To').value)?1:0;
+ if(type==='dds')for(const id of ['movementAccount','ddsClass','ddsSide'])if($(id).value&&$(id).value!=='all')count++;
+ const open=bar.classList.contains('filters-open');btn.setAttribute('aria-expanded',String(open));btn.textContent=(open?'Свернуть':'Фильтры')+(count?' · '+count:'');btn.classList.toggle('has-filters',count>0);
+}
+function toggleMobileFilters(type){const bar=$(type+'Filterbar');if(!bar)return;bar.classList.toggle('filters-open');syncMobileFilterButton(type);}
+function labelMobileTable(table){
+ const headers=Array.from(table.tHead?.rows[0]?.cells||[],th=>th.textContent.trim());
+ if(!headers.length)return;
+ for(const body of table.tBodies)for(const row of body.rows){
+  const cells=Array.from(row.cells),span=cells.length===1&&cells[0].colSpan>1;
+  row.classList.toggle('mobile-span-row',span);
+  if(span)continue;
+  cells.forEach((cell,index)=>{
+   const label=headers[index]||'';cell.dataset.mobileLabel=label;
+   cell.dataset.mobileAction=/^ДЕЙСТВИ/i.test(label)?'true':'false';
+   cell.dataset.mobileEmpty=cell.textContent.trim()==='—'?'true':'false';
+  });
+ }
+}
+function initMobileTables(){
+ for(const table of document.querySelectorAll('.main .tablewrap table')){
+  table.classList.add('mobile-table');labelMobileTable(table);
+  if(typeof MutationObserver!=='undefined'){
+   const observer=new MutationObserver(()=>labelMobileTable(table));
+   for(const body of table.tBodies)observer.observe(body,{childList:true});
+  }
+ }
+}
+function go(page){if(!PAGE_IDS.includes(page)||(page==='team'&&!isAdmin()))return;if(user)sessionStore.setItem(FINANCE_PAGE_KEY,JSON.stringify({uid:user.id,page}));document.querySelectorAll('.section').forEach(x=>x.classList.remove('active'));document.getElementById('page-'+page).classList.add('active');document.querySelectorAll('.navbtn').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=document.querySelector('[data-page="'+page+'"]').textContent.trim();syncMobileNavigation(page);closeMobileMenu();if(mobileViewport.matches)window.scrollTo(0,0);if(page==='team')loadTeam()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function txDateTitle(date){
   const value=new Date(date+'T12:00:00');
@@ -845,6 +892,7 @@ function renderTx(type){
   $(type+'Rows').innerHTML=invalid?'<tr><td colspan="6" class="empty">Дата начала должна быть не позже даты окончания</td></tr>':txDailyRows(type,list);
   const result=roundMoney(sum(list)),amount=txCashTotal(list),label=type==='income'?'Доход компании':'Учтённые расходы',allLabel=type==='income'?'Всего поступлений':'Всего выплат';
   $(type+'Total').textContent=invalid?'Проверьте диапазон дат':label+': '+money(result)+(list.some(x=>x.cash_only)?' · '+allLabel+': '+money(amount):'')+' · '+list.length+' оп.';
+  syncMobileFilterButton(type);
   if(type==='expense'){
     $('expAll').textContent=money(result);
     $('expMarketing').textContent=money(sum(list.filter(x=>x.category==='Маркетинг и реклама')));
@@ -869,7 +917,11 @@ function calc(){let p=Number(document.getElementById('calcPrice')?.value)||0,r=N
 function exportCSV(){let rows=[['Тип','Дата','Название','Категория','Сумма RUB','Контрагент','Счёт','Направление','Источник','Влияние на прибыль'],...state.transactions.map(x=>[x.type,x.date,x.name,x.category,x.amount,x.party||'',accountName(x.account_id),directionLabels[categoryDirection(x)],x.source_mode||'ручная',x.cash_only?'Только движение денег':'Доход/расход'])];let csv='\ufeff'+rows.map(r=>r.map(v=>'"'+csvSafe(v).replace(/"/g,'""')+'"').join(';')).join('\n');let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='maklerhub-finance.csv';a.click();URL.revokeObjectURL(a.href)}
 function downloadBackup(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.download='maklerhub-finance-backup.json';a.click();URL.revokeObjectURL(a.href)}
 document.querySelectorAll('.navbtn').forEach(b=>b.addEventListener('click',()=>go(b.dataset.page)));
-$('menuBtn').onclick=()=>$('sidebar').classList.toggle('open');
+$('menuBtn').onclick=toggleMobileMenu;$('mobileMore').onclick=toggleMobileMenu;
+$('mobileDrawerClose').onclick=() => closeMobileMenu(true);$('mobileScrim').onclick=() => closeMobileMenu(true);
+document.querySelectorAll('.mobile-tab[data-page]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.page)));
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('sidebar').classList.contains('open'))closeMobileMenu(true)});
+mobileViewport.addEventListener?.('change',()=>closeMobileMenu());
 $('refreshBtn').onclick=refresh;$('logoutBtn').onclick=logout;
 
 // Read-only latency sample, measured in the employee's own browser (includes server work).
@@ -1199,7 +1251,7 @@ function ddsRow(x,txMap){
 function renderDds(moves=cashMovements()){
  const selected=$('movementAccount').value||'all';
  fillOptions($('movementAccount'),[['all','Все счета'],['none','Без счёта'],...state.accounts.map(a=>[a.id,a.name])],selected);
- const {list,from,to,account,kind,invalid}=ddsFiltered(moves),totals=ddsTotals(list,account),txMap=new Map(state.transactions.map(t=>[t.id,t]));
+ const {list,from,to,account,kind,invalid}=ddsFiltered(moves),totals=ddsTotals(list,account),txMap=new Map(state.transactions.map(t=>[t.id,t]));syncMobileFilterButton('dds');
  const date=to&&to<today()?to:today(),a=state.accounts.find(x=>x.id===account);
  const balance=invalid||account==='none'?null:account==='all'?actualCash(moves,date):a?accountBalance(a,moves,date):null;
  setMoney('ddsIn',invalid?null:totals.income);setMoney('ddsOut',invalid?null:totals.expense);setMoney('ddsNet',invalid?null:totals.net);setMoney('ddsBalance',balance);
@@ -1455,7 +1507,7 @@ function assignIssueAccount(kind,id){
  openFinanceEditor('Счёт выдачи',x.name+' · '+money(fundingPrincipal(kind,x)),[{key:'account',label:'Денежный счёт',type:'select',options:accountOptions(true,x.issue_account_id),value:x.issue_account_id||''}],v=>savePlanningRow(kind==='deal'?'finance_deals':'finance_bonuses',id,{issue_account_id:v.account||null},'Счёт выдачи сохранён'));
 }
 
-render();renderDocuments();
+initMobileTables();render();renderDocuments();
 if(!api){
   if(sessionStore.getItem(FINANCE_AUTH_KEY))showStartup('Вход сохранён. Библиотека подключения не загрузилась — повторите подключение.',true);
   else showLogin('Библиотека подключения не загрузилась. Проверьте сеть и обновите страницу.');
