@@ -166,7 +166,7 @@ function renderStrategy(){
 }
 /* Sold property and separately collected developer commission. */
 const BONUS_PROPERTY_FIELDS=[
- {key:'title',label:'Объект / ЖК',maxlength:200},{key:'developer',label:'Застройщик',maxlength:200},{key:'address',label:'Адрес / корпус / квартира',maxlength:240},{key:'type',label:'Тип объекта',type:'select',options:[['','Не указан'],['Квартира','Квартира'],['Дом','Дом'],['Участок','Участок'],['Коммерческое','Коммерческое'],['Другое','Другое']]},{key:'area',label:'Площадь, м²',type:'number',min:0,max:100000,step:.01},{key:'rooms',label:'Комнаты',maxlength:50},{key:'floor',label:'Этаж',maxlength:50},{key:'price',label:'Цена объекта, ₽',type:'number',min:0,max:1e12,step:.01},{key:'sold_at',label:'Дата продажи',type:'date'},{key:'mode',label:'Комиссия застройщика',type:'select',options:[['unknown','Не согласована'],['sqm','За м²'],['object','За объект']]},{key:'rate',label:'Ставка / сумма комиссии, ₽',type:'number',min:0,max:1e9,step:.01}
+ {key:'title',label:'Объект / ЖК',maxlength:200},{key:'developer',label:'Застройщик',maxlength:200},{key:'address',label:'Адрес / корпус / квартира',maxlength:240},{key:'type',label:'Тип объекта',type:'select',options:[['','Не указан'],['Квартира','Квартира'],['Дом','Дом'],['Участок','Участок'],['Коммерческое','Коммерческое'],['Другое','Другое']]},{key:'area',label:'Площадь, м²',type:'number',min:0,max:100000,step:.01},{key:'rooms',label:'Комнаты',maxlength:50},{key:'floor',label:'Этаж',maxlength:50},{key:'price',label:'Цена объекта, ₽',type:'number',min:0,max:1e12,step:.01},{key:'sold_at',label:'Дата продажи',type:'date'},{key:'commission_due',label:'Ожидаемая дата выплаты комиссии',type:'date'},{key:'mode',label:'Комиссия застройщика',type:'select',options:[['unknown','Не согласована'],['sqm','За м²'],['object','За объект']]},{key:'rate',label:'Ставка / сумма комиссии, ₽',type:'number',min:0,max:1e9,step:.01}
 ];
 function bonusPropertyDetails(x){return x?.property_details&&typeof x.property_details==='object'&&!Array.isArray(x.property_details)?x.property_details:{}}
 function bonusPropertyExpected(p){if(!p||!['sqm','object'].includes(p.mode)||strategyNum(p.rate,0,1e9)===null)return null;if(p.mode==='sqm'&&(!p.area||strategyNum(p.area,0,100000)===null))return null;return roundMoney(Number(p.rate)*(p.mode==='sqm'?Number(p.area):1))}
@@ -193,15 +193,34 @@ function bonusPropertyMarkup(x){
  return '<div class="strategy-property-info"><b>'+esc([p.title,p.developer].filter(Boolean).join(' · ')||'Объект')+'</b><div class="statnote">'+esc([p.type,p.address,p.area?String(p.area)+' м²':'',p.rooms?p.rooms+' комн.':'',p.floor?'этаж '+p.floor:'',p.price?money(p.price):'',p.sold_at?fmtDate(p.sold_at):''].filter(Boolean).join(' · '))+'</div><div class="statnote">Комиссия застройщика: '+strategyFmt(expected)+' · Получено: '+money(paid)+(expected!==null?' · Осталось: '+money(Math.max(0,expected-paid)):'')+'</div>'+receipts.map(t=>'<button type="button" class="finance-link" onclick="openLinkedRecord(\'transaction:'+esc(t.id)+'\')">'+esc(fmtDate(t.date)+' · '+money(t.amount))+'</button>').join(' ')+'</div>';
 }
 function bonusPropertyActions(x){
- return canWrite()?'<div class="finance-row-actions"><button class="btn" type="button" onclick="editBonusProperty(\''+esc(x.id)+'\')">Объект</button><button class="btn" type="button" onclick="openBonusDeveloperReceipt(\''+esc(x.id)+'\')">Комиссия застройщика</button></div>':''
+ return canWrite()?'<div class="finance-row-actions"><button class="btn" type="button" onclick="editBonusProperty(\''+esc(x.id)+'\')">Характеристики</button><button class="btn" type="button" onclick="openBonusDeveloperReceipt(\''+esc(x.id)+'\')">Подтвердить поступление</button></div>':''
+}
+function propertyCommissionAccount(p){return state.accounts.some(a=>a.id===p.commission_account_id)?p.commission_account_id:null}
+function propertyCommissionDue(p){const d=p.commission_due;if(typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d))return null;const time=Date.parse(d+'T00:00:00Z');return Number.isFinite(time)&&new Date(time).toISOString().slice(0,10)===d?d:null}
+function propertyCommissionModel(x,now=today()){
+ const p=bonusPropertyDetails(x),expected=bonusPropertyExpected(p),receipts=bonusPropertyReceipts(x.id);
+ const paid=roundMoney(receipts.filter(t=>t.date<=now).reduce((n,t)=>n+Number(t.amount),0)),bookedFuture=roundMoney(receipts.filter(t=>t.date>now).reduce((n,t)=>n+Number(t.amount),0)),unbooked=expected===null?null:roundMoney(Math.max(0,expected-paid-bookedFuture));
+ return {x,p,expected,paid,bookedFuture,unbooked,outstanding:unbooked===null?(bookedFuture>0?bookedFuture:null):roundMoney(unbooked+bookedFuture),date:propertyCommissionDue(p),account:propertyCommissionAccount(p)};
+}
+function propertyCommissionEvents(now=today()){
+ return state.bonuses.map(x=>propertyCommissionModel(x,now)).filter(m=>m.unbooked>0).map(m=>({id:m.x.id,kind:'property',date:m.date,account:m.account,label:'Комиссия застройщика: '+(m.p.title?m.x.name+' · '+m.p.title:m.x.name),value:m.unbooked,detail:m.p.developer?m.p.developer+' · Остаток комиссии':'Остаток комиссии по объекту',expected:true}));
 }
 function editBonusProperty(id){
  if(!canWrite())return;const x=state.bonuses.find(b=>b.id===id);if(!x)return;const p=bonusPropertyDetails(x);
- openFinanceEditor('Характеристики объекта',x.name+' · Комиссия застройщика не входит в возврат основного займа.',BONUS_PROPERTY_FIELDS.map(f=>({...f,maxLength:f.maxlength,value:p[f.key]??(f.key==='mode'?'unknown':f.key==='rate'?strategyConfig().scenario.devRate??5000:'')})),v=>savePlanningRow('finance_bonuses',id,{property_details:bonusPropertyClean(v)},'Характеристики объекта сохранены'))
+ const account=propertyCommissionAccount(p);
+ openFinanceEditor('Характеристики объекта',x.name+' · Комиссия застройщика учитывается отдельно от возврата «Бонуса».',[...BONUS_PROPERTY_FIELDS.map(f=>({...f,maxLength:f.maxlength,value:p[f.key]??(f.key==='mode'?'unknown':f.key==='rate'?strategyConfig().scenario.devRate??5000:'')})),{key:'commission_account_id',label:'Ожидаемый счёт выплаты комиссии',type:'select',options:accountOptions(true,account),value:account||''}],v=>savePlanningRow('finance_bonuses',id,{property_details:{...p,...bonusPropertyClean(v),commission_account_id:v.commission_account_id||null}},'Характеристики объекта сохранены'))
+}
+function editPropertySchedule(id){
+ if(!canWrite())return;const x=state.bonuses.find(b=>b.id===id);if(!x)return;const m=propertyCommissionModel(x);
+ openFinanceEditor('Срок выплаты комиссии',x.name+' · К получению: '+strategyFmt(m.outstanding)+'. Без даты комиссия остаётся ожидаемым доходом, но не входит в прогноз по дням.',[
+ {key:'commission_due',label:'Ожидаемая дата выплаты',type:'date',value:m.date||''},
+ {key:'commission_account_id',label:'Денежный счёт',type:'select',options:accountOptions(true,m.account),value:m.account||''}
+ ],v=>savePlanningRow('finance_bonuses',id,{property_details:{...m.p,commission_due:v.commission_due||null,commission_account_id:v.commission_account_id||null}},'Срок выплаты сохранён'))
 }
 function openBonusDeveloperReceipt(id){
- if(!canWrite())return;const x=state.bonuses.find(b=>b.id===id);if(!x)return;const p=bonusPropertyDetails(x),expected=bonusPropertyExpected(p),paid=bonusPropertyReceipts(id).reduce((a,b)=>a+Number(b.amount),0);
- openTx('income');$('txCategory').value='Комиссия застройщика';$('txName').value='Комиссия застройщика: '+(p.title||x.name);$('txParty').value=p.developer||'';$('txDirection').value='bonus';$('txPropertyBonus').value=id;$('txAmount').value=expected!==null&&expected>paid?roundMoney(expected-paid):'';syncTxAccounting()
+ if(!canWrite())return;const x=state.bonuses.find(b=>b.id===id);if(!x)return;const m=propertyCommissionModel(x),p=m.p;
+ if(m.expected!==null&&m.unbooked===0&&!confirm('По известным условиям комиссия полностью учтена. Внести дополнительное поступление?'))return;
+ openTx('income');$('txCategory').value='Комиссия застройщика';$('txName').value='Комиссия застройщика: '+(p.title||x.name);$('txParty').value=p.developer||'';$('txDirection').value='bonus';$('txPropertyBonus').value=id;$('txAmount').value=m.unbooked>0?m.unbooked:'';if(m.account)fillAccountSelect('txAccount',m.account);syncTxAccounting()
 }
 function syncStrategyTx(){
  const income=$('txType').value==='income',cash=$('txCashOnly').checked,category=$('txCategory').value;
@@ -216,10 +235,11 @@ function fillStrategyTx(record){
 function txStrategyPayload(item){
  item.fund_key=item.type==='expense'&&!item.cash_only?$('txFund').value||null:null;
  item.property_bonus_id=item.type==='income'&&!item.cash_only&&item.category==='Комиссия застройщика'?$('txPropertyBonus').value||null:null;
+ if(item.property_bonus_id){if(item.date>today())throw Error('Плановую дату укажите в объекте. Фактическое поступление не может быть будущей датой.');const x=state.bonuses.find(b=>b.id===item.property_bonus_id);if(!x)throw Error('Объект не найден.');const expected=bonusPropertyExpected(bonusPropertyDetails(x)),booked=bonusPropertyReceipts(x.id).filter(t=>t.id!==$('txId').value).reduce((n,t)=>n+Number(t.amount),0);if(expected!==null&&roundMoney(booked+Number(item.amount))>expected&&!confirm('Полученная комиссия превысит расчётную сумму по объекту. Сохранить фактический платёж?'))throw Error('Поступление не сохранено.');}
  return item
 }
 function txStrategyBadge(t){const k=strategyExpenseFund(t),f=STRATEGY_FUNDS.find(v=>v[0]===k),b=t.property_bonus_id?state.bonuses.find(x=>x.id===t.property_bonus_id):null;
- return (f?'<div class="statnote">Фонд: '+esc(f[1])+'</div>':'')+(b?'<button class="finance-link" onclick="openLinkedRecord(\'bonus:'+esc(b.id)+'\')">Объект «Бонус»: '+esc(bonusPropertyDetails(b).title||b.name)+'</button>':'')
+ return (f?'<div class="statnote">Фонд: '+esc(f[1])+'</div>':'')+(b?'<button class="finance-link" onclick="openPropertyRecord(\''+esc(b.id)+'\')">Объект: '+esc(bonusPropertyDetails(b).title||b.name)+'</button>':'')
 }
 
 function renderBonusPropertySummary(rows){const known=rows.map(x=>({x,expected:bonusPropertyExpected(bonusPropertyDetails(x)),received:bonusPropertyReceipts(x.id).reduce((a,b)=>a+Number(b.amount),0)}));const expected=known.reduce((a,b)=>a+(b.expected||0),0),received=known.reduce((a,b)=>a+b.received,0),remaining=known.reduce((a,b)=>a+Math.max(0,(b.expected||0)-b.received),0);$('bonusPropStats').textContent=known.some(x=>x.expected!==null||x.received>0)?' · Комиссии застройщиков: план '+money(expected)+' · получено '+money(received)+' · к получению '+money(remaining):''}

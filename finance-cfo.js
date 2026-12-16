@@ -175,6 +175,7 @@ function cfoEventList(events,side){
  return selected.map(e=>'<div class="cfo-list-row"><div><b>'+esc(e.label)+'</b><div class="statnote">'+(e.date?fmtDate(e.date):'Без даты')+' · '+esc(e.detail)+(e.date&&e.date<today()?' · Просрочено':'')+'</div></div><b class="'+(side==='in'?'positive':'')+'">'+money(Math.abs(e.value))+'</b></div>').join('')||'<div class="empty">Нет запланированных движений</div>'
 }
 function renderCfoOverview(){
+ renderExpectedCompanyIncome();
  const now=today(),moves=cashMovements(),allCash=actualCash(moves),cashAccounts=state.accounts.filter(a=>a.kind==='cash'&&a.opening_date<=now),cash=cashAccounts.length?roundMoney(cashAccounts.reduce((n,a)=>n+accountBalance(a,moves),0)):null,c=strategyConfig(),f=strategyFixedInfo(c),tx=state.transactions.filter(t=>t.date<=now);
  setMoney('cfoCash',cash);$('cfoCashNote').textContent=allCash===null?'Начальный остаток не задан':'Все денежные счета: '+money(allCash);
  setMoney('cfoActive',activeFundingPrincipal());setMoney('cfoProfit',taxSummary(tx).before);$('cfoProfit').classList.toggle('finance-total-red',taxSummary(tx).before<0);
@@ -186,7 +187,7 @@ function renderCfoOverview(){
  const opt=cfoForecastOptions(),models=[7,14,30].map(d=>({d,f:forecastModel(d,moves,now,opt)}));
  $('cfoForecastCards').innerHTML=models.map(({d,f})=>'<div class="cfo-forecast-card '+(f.firstGap?'is-risk':'')+'"><div class="statlabel">На '+d+' дней</div><div class="statvalue '+(f.balance!==null&&f.balance<0?'finance-total-red':'')+'">'+strategyFmt(f.balance)+'</div><div class="statnote">'+(f.start===null?'Нет начальных остатков':f.firstGap?'Дефицит '+money(-f.min)+' с '+fmtDate(f.firstGap):'Разрыв не прогнозируется')+'</div></div>').join('');
  const m=models[2].f,missing=m.unscheduled.length,unknown=state.bonuses.filter(x=>x.status!=='Возвращено'&&x.reward_unknown).length,unlinked=state.transactions.filter(t=>!t.investor_id&&cfoInvestorTx(t)&&t.date<=now).length;
- $('cfoForecastNote').textContent=(missing?'Без даты: '+missing+' обязательств/поступлений, не включены. ':'')+(unknown?'Неизвестное вознаграждение по '+unknown+' «Бонусам». ':'')+(canWrite()&&unlinked?'Инвесторские операции без договора: '+unlinked+'. ':'')+(!canWrite()?'Обязательства инвесторов доступны руководителю и бухгалтеру. ':'')+(opt.scenario?'Добавлены только дополнительные незарегистрированные сделки; комиссия застройщика без плановой даты не прогнозируется. ':'')+(opt.conservative?'Просроченные поступления исключены. ':'')+'Прогноз не гарантирует фактическое наличие денег.';
+ $('cfoForecastNote').textContent=(missing?'Без даты: '+missing+' обязательств/поступлений, не включены. ':'')+(unknown?'Неизвестное вознаграждение по '+unknown+' «Бонусам». ':'')+(canWrite()&&unlinked?'Инвесторские операции без договора: '+unlinked+'. ':'')+(!canWrite()?'Обязательства инвесторов доступны руководителю и бухгалтеру. ':'')+(opt.scenario?'Добавлены дополнительные незарегистрированные сделки; комиссии будущих гипотетических объектов не прогнозируются. ':'')+(opt.conservative?'Просроченные поступления исключены. ':'')+'Прогноз не гарантирует фактическое наличие денег.';
  const events=[...m.events,...m.unscheduled];$('cfoUpcomingIn').innerHTML=cfoEventList(events,'in');$('cfoUpcomingOut').innerHTML=cfoEventList(events,'out');
 }
 function cfoRenderSliders(s,growth,fixed){
@@ -213,10 +214,35 @@ function editCfoFundTargets(){
  if(!isAdmin())return;const c=strategyConfig();openFinanceEditor('Цели фондов на месяц','Для зарплаты и рекламы пустое поле означает план постоянных расходов, для налогов — расчётный налог за месяц. Для резерва и тестов пустое поле означает «цель не задана».',STRATEGY_FUNDS.map(([k,label])=>({key:k,label:label+', ₽ / месяц',type:'number',min:0,max:1e10,step:.01,value:c.fundTargets?.[k]??'',placeholder:'Авто / не задано'})),v=>saveStrategyPatch({fundTargets:Object.fromEntries(STRATEGY_FUNDS.map(([k])=>[k,strategyNum(v[k],0,1e10)]))}))
 }
 
+function expectedCompanyIncome(now=today()){
+ let bonus=0,developer=0,other=0;
+ for(const x of state.bonuses)if(x.status!=='Возвращено'&&!x.reward_unknown)bonus+=Math.max(0,Number(x.reward)||0);
+ for(const x of state.deals)if(x.status!=='Возвращено')developer+=Math.max(0,Number(x.fee)||0);
+ const models=state.bonuses.map(x=>propertyCommissionModel(x,now));
+ const fromProperties=roundMoney(models.reduce((n,m)=>n+(m.unbooked||0),0));
+ developer+=fromProperties;
+ const add=(cat,amount)=>{if(cat==='Комиссия застройщика')developer+=amount;else if(cat==='Доход программы «Бонус»')bonus+=amount;else other+=amount};
+ for(const p of state.planned)if(p.status==='pending'&&p.type==='income'&&!cashIncomeCats.includes(p.category))add(p.category,Number(p.amount)||0);
+ for(const t of state.transactions)if(t.type==='income'&&!t.cash_only&&t.date>now)add(t.category,Number(t.amount)||0);
+ const undated=models.filter(m=>m.unbooked>0&&!m.date),unknown=state.bonuses.filter(x=>x.status!=='Возвращено'&&x.reward_unknown).length;
+ return {bonus:roundMoney(bonus),developer:roundMoney(developer),other:roundMoney(other),total:roundMoney(bonus+developer+other),fromProperties,undated:undated.length,undatedAmount:roundMoney(undated.reduce((n,m)=>n+m.unbooked,0)),unknown}
+}
+function renderExpectedCompanyIncome(){
+ const m=expectedCompanyIncome();
+ for(const [prefix,suffix] of [['expectedIncome',''],['incomeExpected','']]){
+  for(const [label,key] of [['Total','total'],['Bonus','bonus'],['Developer','developer'],['Other','other']])setMoney(prefix+label,m[key]);
+  $(prefix+'Note').textContent=(m.undated?'Комиссии объектов без даты: '+money(m.undatedAmount)+' ('+m.undated+'). Укажите срок в «Объектах», чтобы включить их в прогноз кассы. ':'')+(m.unknown?'Вознаграждение не уточнено по '+m.unknown+' сделкам «Бонуса». ':'')+'Все известные ожидаемые доходы, без ограничения периода и без возврата основного долга.';
+ }
+}
+function openPropertyRecord(id){
+ if(!state.bonuses.some(x=>x.id===id))return;
+ go('properties');$('propertySearch').value='';$('propertyShowAll').checked=true;renderCfoProperties();
+ const row=$('finance-row-property-'+id);if(row){row.scrollIntoView({behavior:'smooth',block:'center'});row.classList.add('linked-highlight');setTimeout(()=>row.classList.remove('linked-highlight'),2200)}
+}
 function renderCfoProperties(){
- const rows=state.bonuses.map(x=>{const p=bonusPropertyDetails(x),expected=bonusPropertyExpected(p),paid=roundMoney(bonusPropertyReceipts(x.id).filter(t=>t.date<=today()).reduce((n,t)=>n+Number(t.amount),0));return{x,p,expected,paid,known:!!(p.title||p.address||p.developer||p.area||expected!==null||paid)}}),known=rows.filter(r=>r.known);
+ const rows=state.bonuses.map(x=>{const m=propertyCommissionModel(x);return {...m,known:!!(m.p.title||m.p.address||m.p.developer||m.p.area||m.expected!==null||m.paid||m.bookedFuture)}}),known=rows.filter(r=>r.known);
  $('propertyCount').textContent=known.length+' / '+rows.length;
- setMoney('propertyExpected',known.reduce((n,r)=>n+(r.expected||0),0));setMoney('propertyPaid',known.reduce((n,r)=>n+r.paid,0));setMoney('propertyOutstanding',known.reduce((n,r)=>n+(r.expected===null?0:Math.max(0,r.expected-r.paid)),0));
+ setMoney('propertyExpected',known.reduce((n,r)=>n+(r.expected||0),0));setMoney('propertyPaid',known.reduce((n,r)=>n+r.paid,0));setMoney('propertyOutstanding',known.reduce((n,r)=>n+(r.outstanding||0),0));
  const query=$('propertySearch').value.trim().toLowerCase(),shown=rows.filter(r=>($('propertyShowAll').checked||r.known)&&[r.x.name,r.p.title,r.p.developer,r.p.address].join(' ').toLowerCase().includes(query));
- $('propertyRows').innerHTML=shown.map(({x,p,expected,paid})=>'<tr><td><b>'+esc(x.name)+'</b><div class="statnote">'+esc(p.title||p.address||'Характеристики не заданы')+'</div></td><td>'+esc(p.developer||'—')+'</td><td>'+esc([p.type,p.area?p.area+' м²':'',p.rooms?p.rooms+' комн.':'',p.floor?'этаж '+p.floor:''].filter(Boolean).join(' · ')||'—')+'</td><td>'+strategyFmt(p.price??null)+'</td><td>'+strategyFmt(expected)+'</td><td>'+money(paid)+'<div class="statnote">Осталось: '+strategyFmt(expected===null?null:Math.max(0,expected-paid))+'</div></td><td>'+bonusPropertyActions(x)+'</td></tr>').join('')||'<tr><td colspan="7" class="empty">Объекты не найдены. Включите сделки без характеристик, чтобы заполнить данные.</td></tr>';
+ $('propertyRows').innerHTML=shown.map(({x,p,expected,paid,outstanding,bookedFuture,date,account,unbooked})=>'<tr id="finance-row-property-'+esc(x.id)+'"><td><b>'+esc(x.name)+'</b><div class="statnote">'+esc(p.title||p.address||'Характеристики не заданы')+'</div></td><td>'+esc(p.developer||'—')+'</td><td>'+esc([p.type,p.area?p.area+' м²':'',p.rooms?p.rooms+' комн.':'',p.floor?'этаж '+p.floor:''].filter(Boolean).join(' · ')||'—')+'</td><td>'+strategyFmt(p.price??null)+'</td><td>'+strategyFmt(expected)+'</td><td>'+money(paid)+'<div class="statnote">Осталось: '+strategyFmt(outstanding)+'</div>'+(bookedFuture>0?'<div class="statnote">Записано будущей датой: '+money(bookedFuture)+'</div>':'')+'</td><td>'+(date?fmtDate(date):'<span class="statnote">Не задана</span>')+(date&&date<today()&&unbooked>0?'<div class="finance-pill alert">Просрочено</div>':'')+(account?'<div class="statnote">'+esc(accountName(account))+'</div>':'')+(canWrite()?'<div><button class="finance-link" onclick="editPropertySchedule(\''+esc(x.id)+'\')">'+(date?'Изменить срок':'Указать срок')+'</button></div>':'')+'</td><td>'+bonusPropertyActions(x)+'</td></tr>').join('')||'<tr><td colspan="8" class="empty">Объекты не найдены. Включите сделки без характеристик, чтобы заполнить данные.</td></tr>';
 }
