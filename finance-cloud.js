@@ -76,8 +76,10 @@ function showRegionLabels(){
 }
 showRegionLabels();
 const incomeCats=['Комиссия застройщика','Доход программы «Бонус»','Прочие доходы'];
-const expenseCats=['Маркетинг и реклама','Зарплаты и персонал','IT и технологии','Офисные расходы','Подрядчики','Продажи и развитие','Юридические услуги','Банковские расходы','Командировки','Прочие расходы'];
-const emptyState=()=>({transactions:[],deals:[],bonuses:[],documents:[],capital:0,company_name:'МАКЛЕР ХАБ'});
+const TAX_PAYMENT_CATEGORY='Налог на доход / прибыль (уплата)';
+const SETTINGS_FIELDS='capital,company_name,tax_rate,tax_base';
+const expenseCats=['Маркетинг и реклама','Зарплаты и персонал','IT и технологии','Офисные расходы','Подрядчики','Продажи и развитие','Юридические услуги','Банковские расходы','Командировки',TAX_PAYMENT_CATEGORY,'Прочие налоги и взносы','Прочие расходы'];
+const emptyState=()=>({transactions:[],deals:[],bonuses:[],documents:[],capital:0,company_name:'МАКЛЕР ХАБ',tax_rate:null,tax_base:'income'});
 let state=emptyState(), user=null, role=null, busy=false, dialogKind=null, restoringSession=false, authenticating=false;
 const money = n => (Number(n)||0).toLocaleString('ru-RU',{minimumFractionDigits:0,maximumFractionDigits:2})+' ₽';
 const today = () => {const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
@@ -105,7 +107,7 @@ async function loadState(){
   // All five data tables have active-member RLS. Fetch them in parallel
   // with the membership check, but never publish records before it succeeds.
   const memberRequest=api.from('finance_members').select('role,active').eq('user_id',uid).maybeSingle();
-  const dataRequest=Promise.all([all('finance_transactions'),all('finance_deals'),all('finance_bonuses'),all('finance_documents'),api.from('finance_settings').select('capital,company_name').eq('id',1).single().then(ensure)]).then(value=>({value}),error=>({error}));
+  const dataRequest=Promise.all([all('finance_transactions'),all('finance_deals'),all('finance_bonuses'),all('finance_documents'),api.from('finance_settings').select(SETTINGS_FIELDS).eq('id',1).single().then(ensure)]).then(value=>({value}),error=>({error}));
   const member=ensure(await memberRequest);
   if(!member?.active||!['admin','accountant','employee'].includes(member.role))throw new Error('NO_MEMBERSHIP');
   const result=await dataRequest;if(result.error)throw result.error;
@@ -113,9 +115,9 @@ async function loadState(){
   if(user?.id!==uid||!sessionStore.getItem(FINANCE_AUTH_KEY))return;
   role=member.role;
   const num=(o,keys)=>{for(const k of keys)if(o[k]!=null)o[k]=Number(o[k]);return o};
-  state={transactions:newest(tx.map(o=>num(o,['amount']))),deals:newest(ds.map(o=>num(o,['advance','fee','expected','property_price','fee_rate']))),bonuses:newest(bs.map(o=>num(o,['amount','rate','reward']))),documents:newest(docs),capital:Number(settings.capital),company_name:settings.company_name};
+  state={transactions:newest(tx.map(o=>num(o,['amount']))),deals:newest(ds.map(o=>num(o,['advance','fee','expected','property_price','fee_rate']))),bonuses:newest(bs.map(o=>num(o,['amount','rate','reward']))),documents:newest(docs),capital:Number(settings.capital),company_name:settings.company_name,tax_rate:settings.tax_rate==null?null:Number(settings.tax_rate),tax_base:settings.tax_base};
   $('companyName').value=state.company_name;
-  $('companyBrand').textContent=state.company_name;
+  $('companyBrand').textContent=state.company_name;syncTaxSettings();
   $('roleLabel').textContent={admin:'Руководитель',accountant:'Бухгалтер',employee:'Сотрудник'}[role];
   $('syncStatus').textContent='● Общая база';
   render();renderDocuments();applyRole();
@@ -123,7 +125,7 @@ async function loadState(){
 function applyRole(){
   document.querySelectorAll('[data-write]').forEach(el=>el.classList.toggle('hidden',!canWrite()));
   document.querySelectorAll('[data-admin]').forEach(el=>el.classList.toggle('hidden',!isAdmin()));
-  $('capitalInput').disabled=!isAdmin();$('companyName').disabled=!isAdmin();
+  $('capitalInput').disabled=!isAdmin();$('companyName').disabled=!isAdmin();$('taxRateSetting').disabled=!isAdmin();$('taxBaseSetting').disabled=!isAdmin();
 }
 let startupTimer=null;
 function clearStartup(){
@@ -134,6 +136,7 @@ function clearStartup(){
   $('sidebar').inert=false;$('refreshBtn').disabled=false;$('logoutBtn').disabled=false;$('menuBtn').disabled=false;
 }
 function showStartup(message='Подключаемся к базе…',failed=false){
+  closeDocPreview();if($('relinkDialog').open)$('relinkDialog').close();
   clearTimeout(startupTimer);startupTimer=null;
   // Only the empty application frame is visible until Auth and membership
   // are verified. Never show cached records, financial zeroes or active controls.
@@ -153,6 +156,7 @@ function showStartup(message='Подключаемся к базе…',failed=fa
   },7000);
 }
 function showLogin(message=''){
+  closeDocPreview();if($('relinkDialog').open)$('relinkDialog').close();$('docFilter').value='all';$('docLink').value='';
   clearStartup();clearTeamView();setRegistrationMode(false);
   $('restorePanel').classList.add('hidden');
   $('loginScreen').classList.remove('hidden');$('appShell').classList.add('hidden');$('loginError').textContent=message;
@@ -170,6 +174,7 @@ function showApp(restorePage=false){
   go(restorePage?savedPage():'overview');
 }
 function showRestore(message,canRetry){
+  closeDocPreview();if($('relinkDialog').open)$('relinkDialog').close();
   clearStartup();$('loginScreen').classList.remove('hidden');$('appShell').classList.add('hidden');
   $('loginForm').classList.add('hidden');$('registerForm').classList.add('hidden');$('restorePanel').classList.remove('hidden');
   $('authHeading').textContent='Восстановление сеанса';
@@ -281,8 +286,8 @@ function mergeServerRow(table,row){
 }
 function redrawConfirmed(){render();renderDocuments();applyRole()}
 function mergeSettings(row){
-  state.capital=Number(row.capital);state.company_name=row.company_name;
-  $('companyName').value=state.company_name;$('companyBrand').textContent=state.company_name;
+  state.capital=Number(row.capital);state.company_name=row.company_name;state.tax_rate=row.tax_rate==null?null:Number(row.tax_rate);state.tax_base=row.tax_base;
+  $('companyName').value=state.company_name;$('companyBrand').textContent=state.company_name;syncTaxSettings();
 }
 async function writeRow(table,id,payload){
   requireWrite();
@@ -315,7 +320,7 @@ function editTx(id){
 }
 async function deleteTx(id){if(!isAdmin()||!confirm('Удалить операцию? Изменение будет записано в журнал.'))return;await withAction(async()=>{await removeRow('finance_transactions',id);redrawConfirmed();toast('Операция удалена')})}
 function txRows(list){
-  return list.length?list.map(x=>'<tr><td><b>'+esc(x.name)+'</b><div class="statnote">'+esc(x.party||'')+'</div></td><td>'+esc(x.category)+'</td><td>'+esc(x.date)+'</td><td class="'+(x.type==='income'?'positive':'')+'">'+(x.type==='income'?'+':'−')+money(x.amount)+'</td><td><div class="actions">'+(canWrite()?'<button class="iconbtn" title="Редактировать" onclick="editTx(\''+x.id+'\')">✎</button>':'')+(isAdmin()?'<button class="iconbtn" title="Удалить" onclick="deleteTx(\''+x.id+'\')">⌫</button>':'')+'</div></td></tr>').join(''):'<tr><td colspan="5" class="empty">Операций пока нет</td></tr>';
+  return list.length?list.map(x=>'<tr id="finance-row-transaction-'+esc(x.id)+'"><td><b>'+esc(x.name)+'</b><div class="statnote">'+esc(x.party||'')+'</div></td><td>'+esc(x.category)+'</td><td>'+esc(x.date)+'</td><td class="'+(x.type==='income'?'positive':'')+'">'+(x.type==='income'?'+':'−')+money(x.amount)+'</td><td>'+docCell('transaction',x.id)+'</td><td><div class="actions">'+(canWrite()?'<button class="iconbtn" title="Редактировать" onclick="editTx(\''+x.id+'\')">✎</button>':'')+(isAdmin()?'<button class="iconbtn" title="Удалить" onclick="deleteTx(\''+x.id+'\')">⌫</button>':'')+'</div></td></tr>').join(''):'<tr><td colspan="6" class="empty">Операций пока нет</td></tr>';
 }
 const statusOptions=s=>['Ожидается','Возвращено','Просрочено'].map(o=>'<option '+(s===o?'selected':'')+'>'+o+'</option>').join('');
 function statusControl(kind,x){return canWrite()?'<select aria-label="Статус" onchange="changeStatus(\''+kind+'\',\''+x.id+'\',this.value)" ' + '' + '>'+statusOptions(x.status)+'</select>':esc(x.status)}
@@ -393,19 +398,160 @@ function fundActions(kind,x){return (canWrite()?'<button class="iconbtn" title="
 function renderDeals(){
   const a=state.deals,pending=a.filter(x=>x.status!=='Возвращено');
   $('dealCount').textContent=a.length;$('dealAdvance').textContent=money(sum(a.map(x=>({amount:x.advance}))));$('dealExpected').textContent=money(sum(pending.map(x=>({amount:x.expected}))));$('dealIncome').textContent=money(sum(pending.map(x=>({amount:x.fee}))));
-  $('dealRows').innerHTML=a.map(x=>'<tr><td><b>'+esc(x.name)+'</b><div class="statnote">'+esc(x.developer||'')+'</div>'+(x.property_price!=null&&x.fee_rate!=null?'<div class="statnote">'+money(x.property_price)+' · '+Number(x.fee_rate).toLocaleString('ru-RU',{maximumFractionDigits:4})+'%</div>':'')+'</td><td>'+esc(x.agent||'—')+'</td><td>'+money(x.advance)+'</td><td class="positive">'+money(x.fee)+'</td><td>'+money(x.expected)+'</td><td>'+esc(x.due||'—')+'</td><td>'+statusControl('deal',x)+'</td><td>'+fundActions('deal',x)+'</td></tr>').join('')||'<tr><td colspan="8" class="empty">Сделок пока нет</td></tr>';
+  $('dealRows').innerHTML=a.map(x=>'<tr id="finance-row-deal-'+esc(x.id)+'"><td><b>'+esc(x.name)+'</b><div class="statnote">'+esc(x.developer||'')+'</div>'+(x.property_price!=null&&x.fee_rate!=null?'<div class="statnote">'+money(x.property_price)+' · '+Number(x.fee_rate).toLocaleString('ru-RU',{maximumFractionDigits:4})+'%</div>':'')+'</td><td>'+esc(x.agent||'—')+'</td><td>'+money(x.advance)+'</td><td class="positive">'+money(x.fee)+'</td><td>'+money(x.expected)+'</td><td>'+esc(x.due||'—')+'</td><td>'+statusControl('deal',x)+'</td><td>'+docCell('deal',x.id)+'</td><td>'+fundActions('deal',x)+'</td></tr>').join('')||'<tr><td colspan="9" class="empty">Сделок пока нет</td></tr>';
 }
 function renderBonus(){
   const a=state.bonuses,pending=a.filter(x=>x.status!=='Возвращено');
   $('bonusIssued').textContent=money(sum(a));$('bonusExpected').textContent=money(sum(pending.map(x=>({amount:x.amount+x.reward}))));$('bonusIncome').textContent=money(sum(pending.map(x=>({amount:x.reward}))));$('bonusCount').textContent=pending.length;
-  $('bonusRows').innerHTML=a.map(x=>'<tr><td><b>'+esc(x.name)+'</b></td><td>'+money(x.amount)+'</td><td>'+x.rate+'% · '+money(x.reward)+'</td><td>'+money(x.amount+x.reward)+'</td><td>'+esc(x.due)+'</td><td>'+statusControl('bonus',x)+'</td><td>'+fundActions('bonus',x)+'</td></tr>').join('')||'<tr><td colspan="7" class="empty">Финансирований пока нет</td></tr>';
+  $('bonusRows').innerHTML=a.map(x=>'<tr id="finance-row-bonus-'+esc(x.id)+'"><td><b>'+esc(x.name)+'</b></td><td>'+money(x.amount)+'</td><td>'+x.rate+'% · '+money(x.reward)+'</td><td>'+money(x.amount+x.reward)+'</td><td>'+esc(x.due)+'</td><td>'+statusControl('bonus',x)+'</td><td>'+docCell('bonus',x.id)+'</td><td>'+fundActions('bonus',x)+'</td></tr>').join('')||'<tr><td colspan="8" class="empty">Финансирований пока нет</td></tr>';
 }
-async function saveCapital(){if(!isAdmin())return;const capital=Number($('capitalInput').value);if(!Number.isFinite(capital)||capital<0)return toast('Введите корректный капитал');await withAction(async()=>{mergeSettings(ensure(await api.from('finance_settings').update({capital}).eq('id',1).select('capital,company_name').single()));redrawConfirmed();toast('Капитал обновлён')})}
-async function saveSettings(){if(!isAdmin())return;const company_name=$('companyName').value.trim();if(!company_name)return toast('Введите название');await withAction(async()=>{mergeSettings(ensure(await api.from('finance_settings').update({company_name}).eq('id',1).select('capital,company_name').single()));redrawConfirmed();toast('Настройки сохранены')})}
+async function saveCapital(){if(!isAdmin())return;const capital=Number($('capitalInput').value);if(!Number.isFinite(capital)||capital<0)return toast('Введите корректный капитал');await withAction(async()=>{mergeSettings(ensure(await api.from('finance_settings').update({capital}).eq('id',1).select(SETTINGS_FIELDS).single()));redrawConfirmed();toast('Капитал обновлён')})}
+async function saveSettings(){if(!isAdmin())return;const company_name=$('companyName').value.trim();if(!company_name)return toast('Введите название');await withAction(async()=>{mergeSettings(ensure(await api.from('finance_settings').update({company_name}).eq('id',1).select(SETTINGS_FIELDS).single()));redrawConfirmed();toast('Настройки сохранены')})}
+
+// Management estimate: no statutory assumptions, no tax rate until an admin sets it.
+function taxSummary(rows,rate=state.tax_rate,baseKind=state.tax_base){
+  const income=roundMoney(sum(rows.filter(x=>x.type==='income')));
+  const expenses=rows.filter(x=>x.type==='expense');
+  const paid=roundMoney(sum(expenses.filter(x=>x.category===TAX_PAYMENT_CATEGORY)));
+  const operating=roundMoney(sum(expenses.filter(x=>x.category!==TAX_PAYMENT_CATEGORY)));
+  const before=roundMoney(income-operating),base=roundMoney(Math.max(0,baseKind==='profit'?before:income));
+  const estimate=rate==null||!Number.isFinite(Number(rate))?null:roundMoney(base*Number(rate)/100);
+  return {income,operating,paid,before,base,estimate,net:estimate===null?null:roundMoney(before-estimate),cash:roundMoney(before-paid)};
+}
+function syncTaxSettings(){
+  $('taxRateSetting').value=state.tax_rate??'';$('taxBaseSetting').value=state.tax_base==='profit'?'profit':'income';
+}
+async function saveTaxSettings(){
+  if(!isAdmin())return;
+  const input=$('taxRateSetting'),raw=input.value.trim(),tax_rate=raw===''?null:Number(raw),tax_base=$('taxBaseSetting').value;
+  if(input.validity.badInput||tax_rate!==null&&(!Number.isFinite(tax_rate)||tax_rate<0||tax_rate>100||Math.abs(tax_rate*100-Math.round(tax_rate*100))>.00001)||!['income','profit'].includes(tax_base))return toast('Введите ставку от 0 до 100% с точностью до двух знаков');
+  await withAction(async()=>{mergeSettings(ensure(await api.from('finance_settings').update({tax_rate,tax_base}).eq('id',1).select(SETTINGS_FIELDS).single()));redrawConfirmed();toast('Налоговые настройки сохранены')});
+}
+function taxValue(n){return n===null?'Не задано':money(n)}
+function renderTaxReport(){
+  const from=$('reportFrom').value,to=$('reportTo').value;
+  if(from&&to&&from>to){$('pnl').textContent='Начало периода должно быть раньше окончания.';return}
+  const tx=state.transactions.filter(x=>(!from||x.date>=from)&&(!to||x.date<=to)),s=taxSummary(tx);
+  const rate=state.tax_rate===null?'Ставка не настроена':Number(state.tax_rate).toLocaleString('ru-RU',{maximumFractionDigits:2})+'% · '+(state.tax_base==='profit'?'положительная прибыль':'доходы');
+  $('taxReportRate').textContent=rate;
+  const rows=[['Учтённые доходы',s.income],['Операционные расходы',-s.operating],['Прибыль до налога',s.before],['Расчётная налоговая база',s.base],['Расчётный налог',s.estimate],['Расчётная прибыль после налога',s.net],['Фактически уплаченный налог',s.paid],['Денежный результат после уплат',s.cash]];
+  $('pnl').innerHTML=rows.map(([label,value],i)=>'<div class="pnl-row '+([2,5,7].includes(i)?'pnl-total':'')+'"><span>'+esc(label)+'</span><b>'+esc(taxValue(value))+'</b></div>').join('');
+}
+$('reportFrom').onchange=renderTaxReport;$('reportTo').onchange=renderTaxReport;
+$('reportClear').onclick=()=>{$('reportFrom').value='';$('reportTo').value='';renderTaxReport()};
+function renderTaxOverview(){
+  const s=taxSummary(state.transactions);
+  $('statProfit').textContent=money(s.before);$('statTaxEstimate').textContent=taxValue(s.estimate);$('statTaxPaid').textContent=money(s.paid);$('statNetProfit').textContent=taxValue(s.net);
+  $('taxOverviewRate').textContent=state.tax_rate===null?'Ставка не задана':Number(state.tax_rate).toLocaleString('ru-RU',{maximumFractionDigits:2})+'% · '+(state.tax_base==='profit'?'с прибыли':'с доходов');
+  renderTaxReport();
+}
+
+const docKinds={transaction:'Операция',deal:'Сделка',bonus:'Бонус'};
+function recordList(kind){return kind==='transaction'?state.transactions:kind==='deal'?state.deals:kind==='bonus'?state.bonuses:[]}
+function recordLabel(kind,x){
+  const name=kind==='transaction'?(x.type==='income'?'Доход':'Расход'):docKinds[kind];
+  const date=kind==='transaction'?x.date:x.issue_date;
+  const amount=kind==='deal'?x.advance:x.amount;
+  return name+' · '+x.name+' · '+(date||'—')+' · '+money(amount)+' · №'+x.id.slice(0,8);
+}
+function linkedKey(d){
+  for(const kind of Object.keys(docKinds))if(d[kind+'_id'])return kind+':'+d[kind+'_id'];
+  return '';
+}
+function getRecord(key){const [kind,id]=String(key).split(':');const record=recordList(kind).find(x=>x.id===id);return record?{kind,id,record}:null}
+function linkTitle(key){const v=getRecord(key);return v?recordLabel(v.kind,v.record):key?'Связанная запись не найдена':'Без привязки'}
+function linkOptions(){return Object.keys(docKinds).flatMap(kind=>recordList(kind).map(x=>'<option value="'+kind+':'+esc(x.id)+'">'+esc(recordLabel(kind,x))+'</option>')).join('')}
+function setSelectOptions(el,html,previous,fallback){
+  el.innerHTML=html;el.value=previous; if(el.value!==previous)el.value=fallback;
+}
+function linkedDocs(kind,id){return state.documents.filter(d=>d[kind+'_id']===id)}
+function docCell(kind,id){
+  const count=linkedDocs(kind,id).length;
+  return '<button type="button" class="doc-pill '+(count?'has-doc':'')+'" onclick="openLinkedDocs(\''+kind+'\',\''+esc(id)+'\')" title="Документы этой записи">'+(count?'▣ '+count+' '+(count===1?'файл':count>=2&&count<=4?'файла':'файлов'):canWrite()?'＋ Прикрепить':'Нет файлов')+'</button>';
+}
+function openLinkedDocs(kind,id){
+  if(!user||!getRecord(kind+':'+id))return;
+  go('documents');renderDocuments();
+  $('docFilter').value=kind+':'+id;$('docLink').value=kind+':'+id;renderDocuments();
+  $('page-documents').scrollIntoView({behavior:'smooth',block:'start'});
+}
+function openLinkedRecord(key){
+  const v=getRecord(key);if(!v||!user)return;
+  closeDocPreview();
+  go(v.kind==='transaction'?(v.record.type==='income'?'income':'expenses'):v.kind==='deal'?'deals':'bonus');
+  // Existing search filters must not hide the selected transaction.
+  if(v.kind==='transaction'){const search=$(v.record.type+'Search');if(search)search.value='';renderTx(v.record.type)}
+  const row=$('finance-row-'+v.kind+'-'+v.id);
+  if(row){row.scrollIntoView({behavior:'smooth',block:'center'});row.classList.add('linked-highlight');setTimeout(()=>row.classList.remove('linked-highlight'),2200)}
+}
 function renderDocuments(){
-  const items=state.documents;
-  $('docLink').innerHTML='<option value="">Без привязки</option>'+[['transaction',state.transactions],['deal',state.deals],['bonus',state.bonuses]].flatMap(([k,arr])=>arr.map(x=>'<option value="'+k+':'+x.id+'">'+esc(({transaction:'Операция',deal:'Сделка',bonus:'Бонус'})[k]+': '+x.name)+'</option>')).join('');
-  $('fileList').innerHTML=items.map(d=>'<div class="docrow"><span><b>'+esc(d.original_name)+'</b><span class="statnote"> · '+Math.round(d.size_bytes/1024)+' КБ</span></span><button class="btn" onclick="downloadDoc(\''+d.id+'\')">Скачать</button>'+(isAdmin()?'<button class="iconbtn" title="Удалить" onclick="deleteDoc(\''+d.id+'\')">⌫</button>':'')+'</div>').join('')||'<div class="empty">Документов пока нет</div>';
+  const options=linkOptions(),filter=$('docFilter').value||'all',selected=$('docLink').value;
+  setSelectOptions($('docLink'),'<option value="">Без привязки</option>'+options,selected,'');
+  setSelectOptions($('docFilter'),'<option value="all">Все документы</option><option value="none">Без привязки</option>'+options,filter,'all');
+  const key=$('docFilter').value;
+  const items=state.documents.filter(d=>key==='all'||(key==='none'?!linkedKey(d):linkedKey(d)===key));
+  $('docCount').textContent=items.length+' из '+state.documents.length;
+  $('docContext').textContent=key==='all'?'Все документы':key==='none'?'Документы без привязки':linkTitle(key);
+  $('fileList').innerHTML=items.map(d=>{
+    const key=linkedKey(d),title=linkTitle(key);
+    const details=key&&getRecord(key)?'<button class="doc-record-link" onclick="openLinkedRecord(\''+esc(key)+'\')">'+esc(title)+' →</button>':'<span class="statnote">'+esc(title)+'</span>';
+    return '<article class="document-item"><div class="doc-file-icon">'+(d.mime_type==='application/pdf'?'PDF':'IMG')+'</div><div class="doc-meta"><button class="doc-title" onclick="openDocPreview(\''+esc(d.id)+'\')">'+esc(d.original_name)+'</button><div class="statnote">'+Math.round(d.size_bytes/1024)+' КБ · '+esc(new Date(d.created_at).toLocaleDateString('ru-RU'))+'</div><div class="doc-relation"><span class="doc-relation-label">Привязка</span>'+details+'</div></div><div class="doc-buttons"><button class="btn primary" onclick="openDocPreview(\''+esc(d.id)+'\')">Открыть</button><button class="btn" onclick="downloadDoc(\''+esc(d.id)+'\')">Скачать</button>'+(canWrite()?'<button class="btn" onclick="openRelink(\''+esc(d.id)+'\')">Изменить связь</button>':'')+(isAdmin()?'<button class="iconbtn" title="Удалить" onclick="deleteDoc(\''+esc(d.id)+'\')">⌫</button>':'')+'</div></article>';
+  }).join('')||'<div class="empty">'+(key==='all'?'Документов пока нет':'К этой записи пока нет документов')+'</div>';
+}
+$('docFilter').onchange=()=>{
+  const value=$('docFilter').value;if(getRecord(value))$('docLink').value=value;
+  else if(value==='none')$('docLink').value='';
+  renderDocuments();
+};
+$('docLink').onchange=()=>{const value=$('docLink').value;if(value){$('docFilter').value=value;renderDocuments()}else{$('docFilter').value='none';renderDocuments()}};
+let relinkDocId=null;
+function openRelink(id){
+  if(!canWrite())return;const d=state.documents.find(x=>x.id===id);if(!d)return;
+  relinkDocId=id;$('relinkName').textContent=d.original_name;
+  setSelectOptions($('relinkSelect'),'<option value="">Без привязки</option>'+linkOptions(),linkedKey(d),'');
+  if(!$('relinkDialog').open)$('relinkDialog').showModal();
+}
+$('relinkClose').onclick=()=>$('relinkDialog').close();
+$('relinkDialog').addEventListener('close',()=>{relinkDocId=null});
+$('relinkSave').onclick=async()=>{
+  const id=relinkDocId,key=$('relinkSelect').value;if(!id||!canWrite()||busy)return;
+  const selected=getRecord(key);if(key&&!selected)return toast('Привязка не найдена. Обновите список.');
+  const link={transaction_id:null,deal_id:null,bonus_id:null};
+  if(selected)link[selected.kind+'_id']=selected.id;
+  $('relinkSave').disabled=true;
+  try{const ok=await withAction(async()=>{await writeRow('finance_documents',id,link);redrawConfirmed();toast('Привязка документа сохранена')});if(ok)$('relinkDialog').close()}
+  finally{$('relinkSave').disabled=false}
+};
+let previewUrl=null,previewSequence=0;
+function releaseDocPreview(){
+  ++previewSequence;$('previewBody').replaceChildren();$('previewDownload').disabled=true;
+  if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null}
+}
+function closeDocPreview(){releaseDocPreview();if($('previewDialog').open)$('previewDialog').close()}
+$('previewClose').onclick=closeDocPreview;
+$('previewDialog').addEventListener('close',()=>{if(!$('previewDialog').open)releaseDocPreview()});
+async function openDocPreview(id){
+  const d=state.documents.find(x=>x.id===id);if(!d||!user)return;
+  releaseDocPreview();const request=previewSequence,uid=user.id;
+  $('previewName').textContent=d.original_name;$('previewLink').textContent=linkTitle(linkedKey(d));
+  $('previewStatus').textContent='Загружаем документ из защищённого хранилища…';
+  $('previewDownload').onclick=()=>downloadDoc(id);$('previewDownload').disabled=false;
+  if(!$('previewDialog').open)$('previewDialog').showModal();
+  try{
+    const blob=ensure(await api.storage.from('finance-documents').download(d.object_path,{}, {cache:'no-store'}));
+    if(request!==previewSequence||user?.id!==uid||!$('previewDialog').open)return;
+    const file=new File([blob],d.original_name,{type:d.mime_type}),mime=await verifyFile(file);
+    if(mime!==d.mime_type)throw Error('Формат документа не совпадает с записью.');
+    if(request!==previewSequence||user?.id!==uid||!$('previewDialog').open)return;
+    previewUrl=URL.createObjectURL(new Blob([blob],{type:mime}));
+    if(mime==='application/pdf'){
+      const object=document.createElement('object');object.type='application/pdf';object.data=previewUrl;object.className='pdf-preview';object.setAttribute('aria-label',d.original_name);
+      const fallback=document.createElement('p');fallback.textContent='Браузер не поддерживает встроенный PDF. Нажмите «Скачать».';object.appendChild(fallback);$('previewBody').appendChild(object);
+      $('previewStatus').textContent='Если PDF не отображается в вашем браузере, скачайте его.';
+    }else{
+      const img=document.createElement('img');img.src=previewUrl;img.alt=d.original_name;img.className='image-preview';$('previewBody').appendChild(img);$('previewStatus').textContent='';
+    }
+  }catch(e){if(request===previewSequence)$('previewStatus').textContent='Не удалось открыть файл. Проверьте подключение или попробуйте скачать.'}
 }
 const allowedFiles={'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
 function uploadStatus(text,isError=false){
@@ -489,7 +635,9 @@ $('uploadDocs').onclick=async()=>{
   if(!canWrite())return;
   if(busy){uploadStatus('Дождитесь окончания текущего запроса.');return}
   const files=[...$('fileInput').files];if(!files.length){uploadStatus('Сначала выберите тестовый файл.',true);return}
-  const [kind,linkedId]=$('docLink').value.split(':'),link=kind?{[kind+'_id']:linkedId}:{};
+  const selectedLink=$('docLink').value,selectedRecord=getRecord(selectedLink);
+  if(selectedLink&&!selectedRecord){uploadStatus('Выбранная запись не найдена. Обновите данные.',true);return}
+  const link=selectedRecord?{[selectedRecord.kind+'_id']:selectedRecord.id}:{};
   const btn=$('uploadDocs');btn.disabled=true;btn.textContent='Проверка…';
   let done=0, transferBytes=0, transferMs=0, stage='Проверка формата';uploadProgress(null);uploadStatus('Проверяем размер и формат файла…');
   try{
@@ -522,6 +670,7 @@ $('uploadDocs').onclick=async()=>{
           done++;transferBytes+=file.size;transferMs+=confirmedMs;
         }
         stage='Обновление списка';$('fileInput').value='';redrawConfirmed();
+        $('docFilter').value=selectedLink||'none';renderDocuments();
         uploadProgress(100);const seconds=transferMs/1000,mbps=transferBytes*8/1000000/Math.max(.001,seconds);
         uploadStatus('Успешно загружено: '+done+' из '+files.length+'. '+FINANCE_REGION+' · '+(transferBytes/1048576).toFixed(2)+' МиБ · '+seconds.toFixed(1)+' сек. до подтверждения Storage · '+mbps.toFixed(2)+' Мбит/с. Документы сохранены.');toast('Документы загружены');
       }catch(e){
@@ -544,7 +693,7 @@ function toast(t){let e=document.getElementById('toast');e.textContent=t;e.class
 function go(page){if(!PAGE_IDS.includes(page)||(page==='team'&&!isAdmin()))return;if(user)sessionStore.setItem(FINANCE_PAGE_KEY,JSON.stringify({uid:user.id,page}));document.querySelectorAll('.section').forEach(x=>x.classList.remove('active'));document.getElementById('page-'+page).classList.add('active');document.querySelectorAll('.navbtn').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.getElementById('crumb').textContent=document.querySelector('[data-page="'+page+'"]').textContent.trim();document.getElementById('sidebar').classList.remove('open');if(page==='team')loadTeam()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function renderTx(type){let list=state.transactions.filter(x=>x.type===type);let q=(document.getElementById(type+'Search')?.value||'').toLowerCase();list=list.filter(x=>(x.name+' '+x.category+' '+(x.party||'')).toLowerCase().includes(q));document.getElementById(type+'Rows').innerHTML=txRows(list);if(type==='income')document.getElementById('incomeTotal').textContent=money(sum(list))}
-function render(){let ins=state.transactions.filter(x=>x.type==='income'),outs=state.transactions.filter(x=>x.type==='expense'),a=sum(ins),b=sum(outs);document.getElementById('statIncome').textContent=money(a);document.getElementById('statExpense').textContent=money(b);document.getElementById('statProfit').textContent=money(a-b);document.getElementById('statCount').textContent=state.transactions.length;document.getElementById('recentRows').innerHTML=state.transactions.slice(0,6).map(x=>'<tr><td><b>'+esc(x.name)+'</b></td><td>'+esc(x.category)+'</td><td>'+esc(x.date)+'</td><td>'+(x.type==='income'?'+':'−')+money(x.amount)+'</td><td><span class="tag">'+(x.type==='income'?'Поступление':'Учтено')+'</span></td></tr>').join('')||'<tr><td colspan="5" class="empty">Добавьте первую операцию</td></tr>';renderTx('income');renderTx('expense');document.getElementById('expAll').textContent=money(b);document.getElementById('expMarketing').textContent=money(sum(outs.filter(x=>x.category==='Маркетинг и реклама')));document.getElementById('expFixed').textContent=money(sum(outs.filter(x=>x.expense_kind==='fixed'||x.category==='Постоянные')));document.getElementById('expUnexpected').textContent=money(sum(outs.filter(x=>x.expense_kind==='unexpected'||x.category==='Непредвиденные')));let cats=[...new Set(outs.map(x=>x.category))];document.getElementById('expenseBreakdown').innerHTML=cats.length?cats.map(c=>{let v=sum(outs.filter(x=>x.category===c));return '<div style="margin:13px 0"><div style="display:flex;justify-content:space-between;margin-bottom:6px"><span>'+esc(c)+'</span><b>'+money(v)+'</b></div><div class="progress"><span style="width:'+Math.min(100,v/Math.max(1,b)*100)+'%"></span></div></div>'}).join(''):'<div class="empty">Пока нет расходов</div>';let months=[];for(let i=5;i>=0;i--){let d=new Date();d.setMonth(d.getMonth()-i);let m=d.getMonth(),y=d.getFullYear();let f=state.transactions.filter(x=>{let z=new Date(x.date+'T12:00:00');return z.getMonth()===m&&z.getFullYear()===y});months.push({label:d.toLocaleDateString('ru-RU',{month:'short'}),inc:sum(f.filter(x=>x.type==='income')),out:sum(f.filter(x=>x.type==='expense'))})}let max=Math.max(1,...months.flatMap(x=>[x.inc,x.out]));document.getElementById('chart').innerHTML=months.map(m=>'<div class="barcol"><div class="barpair"><div class="bar in" style="height:'+Math.max(3,m.inc/max*130)+'px"></div><div class="bar out" style="height:'+Math.max(3,m.out/max*130)+'px"></div></div><span class="barlabel">'+m.label+'</span></div>').join('');renderDeals();renderBonus();document.getElementById('capitalTotal').textContent=money(state.capital);document.getElementById('capitalInput').value=state.capital||'';let active=sum(state.deals.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.advance})))+sum(state.bonuses.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.amount})));document.getElementById('capitalActive').textContent=money(active);document.getElementById('capitalFree').textContent=money(state.capital-active);document.getElementById('capitalIncome').textContent=money(sum(state.deals.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.fee})))+sum(state.bonuses.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.reward}))));document.getElementById('pnl').innerHTML=[['Учтённые доходы',a],['Расходы компании',-b],['Прибыль до налога',a-b]].map((x,i)=>'<div style="display:flex;justify-content:space-between;padding:13px 0;border-bottom:1px solid var(--line);font-weight:'+(i===2?'750':'400')+'"><span>'+x[0]+'</span><b>'+money(x[1])+'</b></div>').join('');calc()}
+function render(){let ins=state.transactions.filter(x=>x.type==='income'),outs=state.transactions.filter(x=>x.type==='expense'),a=sum(ins),b=sum(outs);document.getElementById('statIncome').textContent=money(a);document.getElementById('statExpense').textContent=money(b);document.getElementById('statProfit').textContent=money(a-b);document.getElementById('statCount').textContent=state.transactions.length;document.getElementById('recentRows').innerHTML=state.transactions.slice(0,6).map(x=>'<tr><td><b>'+esc(x.name)+'</b></td><td>'+esc(x.category)+'</td><td>'+esc(x.date)+'</td><td>'+(x.type==='income'?'+':'−')+money(x.amount)+'</td><td><span class="tag">'+(x.type==='income'?'Поступление':'Учтено')+'</span></td><td>'+docCell('transaction',x.id)+'</td></tr>').join('')||'<tr><td colspan="6" class="empty">Добавьте первую операцию</td></tr>';renderTx('income');renderTx('expense');document.getElementById('expAll').textContent=money(b);document.getElementById('expMarketing').textContent=money(sum(outs.filter(x=>x.category==='Маркетинг и реклама')));document.getElementById('expFixed').textContent=money(sum(outs.filter(x=>x.expense_kind==='fixed'||x.category==='Постоянные')));document.getElementById('expUnexpected').textContent=money(sum(outs.filter(x=>x.expense_kind==='unexpected'||x.category==='Непредвиденные')));let cats=[...new Set(outs.map(x=>x.category))];document.getElementById('expenseBreakdown').innerHTML=cats.length?cats.map(c=>{let v=sum(outs.filter(x=>x.category===c));return '<div style="margin:13px 0"><div style="display:flex;justify-content:space-between;margin-bottom:6px"><span>'+esc(c)+'</span><b>'+money(v)+'</b></div><div class="progress"><span style="width:'+Math.min(100,v/Math.max(1,b)*100)+'%"></span></div></div>'}).join(''):'<div class="empty">Пока нет расходов</div>';let months=[];for(let i=5;i>=0;i--){let d=new Date();d.setMonth(d.getMonth()-i);let m=d.getMonth(),y=d.getFullYear();let f=state.transactions.filter(x=>{let z=new Date(x.date+'T12:00:00');return z.getMonth()===m&&z.getFullYear()===y});months.push({label:d.toLocaleDateString('ru-RU',{month:'short'}),inc:sum(f.filter(x=>x.type==='income')),out:sum(f.filter(x=>x.type==='expense'))})}let max=Math.max(1,...months.flatMap(x=>[x.inc,x.out]));document.getElementById('chart').innerHTML=months.map(m=>'<div class="barcol"><div class="barpair"><div class="bar in" style="height:'+Math.max(3,m.inc/max*130)+'px"></div><div class="bar out" style="height:'+Math.max(3,m.out/max*130)+'px"></div></div><span class="barlabel">'+m.label+'</span></div>').join('');renderDeals();renderBonus();document.getElementById('capitalTotal').textContent=money(state.capital);document.getElementById('capitalInput').value=state.capital||'';let active=sum(state.deals.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.advance})))+sum(state.bonuses.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.amount})));document.getElementById('capitalActive').textContent=money(active);document.getElementById('capitalFree').textContent=money(state.capital-active);document.getElementById('capitalIncome').textContent=money(sum(state.deals.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.fee})))+sum(state.bonuses.filter(x=>x.status!=='Возвращено').map(x=>({amount:x.reward}))));renderTaxOverview();calc()}
 function calc(){let p=Number(document.getElementById('calcPrice')?.value)||0,r=Number(document.getElementById('calcRate')?.value)||0,a=Number(document.getElementById('calcBonusAmount')?.value)||0,b=Number(document.getElementById('calcBonusRate')?.value)||0;document.getElementById('calcCommission').textContent=money(p*r/100);document.getElementById('calcBonusReturn').textContent=money(a*(1+b/100))}
 function exportCSV(){let rows=[['Тип','Дата','Название','Категория','Сумма RUB','Контрагент'],...state.transactions.map(x=>[x.type,x.date,x.name,x.category,x.amount,x.party||''])];let csv='\ufeff'+rows.map(r=>r.map(v=>'"'+csvSafe(v).replace(/"/g,'""')+'"').join(';')).join('\n');let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='maklerhub-finance.csv';a.click();URL.revokeObjectURL(a.href)}
 function downloadBackup(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.download='maklerhub-finance-backup.json';a.click();URL.revokeObjectURL(a.href)}
