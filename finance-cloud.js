@@ -345,14 +345,20 @@ function updateCats(){
 }
 function txCategoryOptions(query=''){
  const q=normalizeCategorySearch(query);
- const rows=[...$('txCategory').options].filter(o=>o.value&&!o.disabled).map((o,i)=>({value:o.value,label:o.textContent,group:o.parentElement?.label||'Категории',i}));
- if(!q)return rows;
+ const seen=new Set(),rows=[...$('txCategory').options].filter(o=>{
+  if(!o.value||o.disabled||seen.has(o.value))return false;
+  seen.add(o.value);return true;
+ }).map((o,i)=>({value:o.value,label:o.textContent,group:o.parentElement?.label||'Категории',i}));
  const terms=q.split(/\s+/);
- return rows.map(x=>{
+ const ranked=q?rows.map(x=>{
   const label=normalizeCategorySearch(x.label),hay=label+' '+normalizeCategorySearch(CATEGORY_ALIASES[x.value]||'');
   const rank=label===q?0:label.startsWith(q)?1:label.includes(q)?2:terms.every(t=>hay.includes(t))?3:99;
   return {...x,rank};
- }).filter(x=>x.rank<99).sort((a,b)=>a.rank-b.rank||a.i-b.i)
+ }).filter(x=>x.rank<99).sort((a,b)=>a.rank-b.rank||a.i-b.i):rows;
+ // Keep the best-matching group first, then display each group exactly once.
+ const groups=new Map();
+ for(const x of ranked){if(!groups.has(x.group))groups.set(x.group,[]);groups.get(x.group).push(x)}
+ return [...groups.values()].flat()
 }
 function closeTxCategoryMenu(){
  const menu=$('txCategoryMenu'),input=$('txCategorySearch');if(!menu||!input)return;
