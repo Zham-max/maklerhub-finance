@@ -340,7 +340,7 @@ function updateCats(){
  const other=actual.filter(x=>!primary.includes(x));
  const cashGroup='<optgroup label="Только движение денег (ДДС)">'+opts(cash,true)+'</optgroup>';
  const profitGroup='<optgroup label="'+(t==='income'?'Доходы компании':'Основные расходы')+'">'+opts(primary,false)+'</optgroup>'+(other.length?'<optgroup label="Другие расходы">'+opts(other,false)+'</optgroup>':'');
- $('txCategory').innerHTML='<option value="">Выберите категорию</option>'+(txCategoryMode==='dds'?cashGroup+profitGroup:profitGroup);
+ $('txCategory').innerHTML='<option value="">Выберите категорию</option>' +profitGroup+(txCategoryMode==='dds'?cashGroup:'');
  $('txCategory').value='';syncTxAccounting();
 }
 function txCategoryOptions(query=''){
@@ -355,10 +355,11 @@ function txCategoryOptions(query=''){
   const rank=label===q?0:label.startsWith(q)?1:label.includes(q)?2:terms.every(t=>hay.includes(t))?3:99;
   return {...x,rank};
  }).filter(x=>x.rank<99).sort((a,b)=>a.rank-b.rank||a.i-b.i):rows;
- // Keep the best-matching group first, then display each group exactly once.
- const groups=new Map();
+ // Keep core financial categories first, including during search.
+ const groups=new Map(),groupOrder=['Основные расходы','Доходы компании','Другие расходы','Только движение денег (ДДС)','Категории'];
  for(const x of ranked){if(!groups.has(x.group))groups.set(x.group,[]);groups.get(x.group).push(x)}
- return [...groups.values()].flat()
+ const priority=g=>{const i=groupOrder.indexOf(g);return i<0?groupOrder.length:i};
+ return [...groups.entries()].sort((a,b)=>priority(a[0])-priority(b[0])).flatMap(([,items])=>items)
 }
 function closeTxCategoryMenu(){
  const menu=$('txCategoryMenu'),input=$('txCategorySearch');if(!menu||!input)return;
@@ -408,7 +409,7 @@ function initTxCategoryPicker(){
  toggle.addEventListener('click',()=>{if(!menu.hidden){closeTxCategoryMenu();return}input.focus();renderTxCategoryMenu(select.value?'':input.value)});
  input.addEventListener('keydown',e=>{
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(menu.hidden)renderTxCategoryMenu(select.value?'':input.value);activateTxCategory(activeCategoryIndex<0?(e.key==='ArrowDown'?0:categoryMatches.length-1):activeCategoryIndex+(e.key==='ArrowDown'?1:-1));return}
-  if(e.key==='Enter'&&!menu.hidden){e.preventDefault();if(categoryMatches.length)chooseTxCategory(categoryMatches[activeCategoryIndex<0?0:activeCategoryIndex].value);return}
+  if(e.key==='Enter'&&!menu.hidden){e.preventDefault();if(categoryMatches.length){const match=activeCategoryIndex>=0?categoryMatches[activeCategoryIndex]:categoryMatches.find(x=>normalizeCategorySearch(x.label)===normalizeCategorySearch(input.value))||categoryMatches[0];chooseTxCategory(match.value)}return}
   if(e.key==='Escape'&&!menu.hidden){e.preventDefault();e.stopPropagation();closeTxCategoryMenu()}
  });
  $('txType').onchange=updateCats;select.onchange=syncTxAccounting;
