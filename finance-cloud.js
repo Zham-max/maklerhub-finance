@@ -303,25 +303,112 @@ async function removeRow(table,id){
   const key=dataTables[table];if(key)state[key]=state[key].filter(x=>x.id!==result.id);
   return result;
 }
+let txCategoryMode='profit';
 function openTx(type='expense',cashOnly=false){
-  if(!canWrite())return; $('txForm').reset();$('txId').value='';$('txType').value=type;$('txDate').value=today();updateCats(cashOnly);fillAccountSelect('txAccount');$('txDirection').value='general';fillStrategyTx(null);cfoFillInvestorTx(null);fillBonusOperationTx(null);$('modalTitle').textContent='Новая операция';$('modal').classList.add('open');
+  if(!canWrite())return; $('txForm').reset();$('txId').value='';$('txType').value=type;$('txDate').value=today();txCategoryMode=cashOnly?'dds':'profit';updateCats();fillAccountSelect('txAccount');$('txDirection').value='general';fillStrategyTx(null);cfoFillInvestorTx(null);fillBonusOperationTx(null);$('modalTitle').textContent='Новая операция';$('modal').classList.add('open');
 }
-function closeModal(){$('modal').classList.remove('open')}
+function closeModal(){closeTxCategoryMenu();$('modal').classList.remove('open')}
 function syncTxAccounting(){
  const t=$('txType').value,c=$('txCategory'),cash=c.selectedOptions[0]?.dataset.cash==='true';$('txCashOnly').checked=cash;
- $('expenseKindField').classList.toggle('hidden',t!=='expense'||cash);
- $('txAccountingNote').textContent=cash?'Только ДДС — изменит денежный остаток, но не прибыль.'+(['Расчёты по сделке','Средства на сделку'].includes(c.value)?' Если эта выдача или возврат уже учтены в карточке сделки или «Бонуса», не вводите их повторно.':''):t==='income'?'Доход компании + поступление в ДДС.':'Расход компании + выплата в ДДС.';syncStrategyTx();cfoSyncInvestorTx();syncBonusOperationTx();
+ $('expenseKindField').classList.toggle('hidden',!c.value||t!=='expense'||cash);
+ $('txAccountingNote').textContent=!c.value?'Выберите категорию операции.':cash?'Только ДДС — изменит денежный остаток, но не прибыль.'+(['Расчёты по сделке','Средства на сделку'].includes(c.value)?' Если эта выдача или возврат уже учтены в карточке сделки или «Бонуса», не вводите их повторно.':''):t==='income'?'Доход компании + поступление в ДДС.':'Расход компании + выплата в ДДС.';syncStrategyTx();if(!c.value)$('txFundField').classList.add('hidden');cfoSyncInvestorTx();syncBonusOperationTx();syncTxCategoryPicker();
 }
-function updateCats(preferCash=false){
- const t=$('txType').value,items=t==='income'?incomeCats:expenseCats,cash=t==='income'?cashIncomeCats:cashExpenseCats;
+// Categories: separate the P&L and DDS entry points without changing historical classifications.
+const MAIN_EXPENSE_CATS=['КВ риелторам','Зарплаты и персонал','Офисные расходы','Маркетинг и реклама','Возврат брони / задатка','Подрядчики','Продажи и развитие','Прочие расходы'];
+const CATEGORY_ALIASES={
+ 'Зарплаты и персонал':'зп зарплата оклад премия',
+ 'Офисные расходы':'офис аренда канцтовары хозяйственные коммунальные',
+ 'Маркетинг и реклама':'авито объявления продвижение рассылка',
+ 'КВ риелторам':'кв комиссия вознаграждение риэлтор агент',
+ 'Возврат брони / задатка':'возврат бронь задаток',
+ 'Невозвратная бронь':'удержанная бронь',
+ 'IT и технологии':'ит софт программы связь',
+ 'Командировки':'билеты поездка транспорт',
+ 'Налог на доход / прибыль (уплата)':'налоги усн налог',
+ 'Прочие налоги и взносы':'налоги взносы',
+ 'Проценты инвесторам':'проценты инвестор',
+ 'Расчёты по сделке':'выдача финансирование бонус',
+ 'Средства на сделку':'финансирование бонус',
+ 'Привлечённые средства':'инвестор привлеченные займ'
+};
+let activeCategoryIndex=-1,categoryMatches=[];
+function normalizeCategorySearch(v){return String(v??'').trim().toLocaleLowerCase('ru-RU').replace(/ё/g,'е')}
+function updateCats(){
+ const t=$('txType').value,actual=t==='income'?incomeCats:expenseCats,cash=t==='income'?cashIncomeCats:cashExpenseCats;
  const opts=(list,flag)=>list.map(x=>'<option data-cash="'+flag+'">'+esc(x)+'</option>').join('');
- $('txCategory').innerHTML='<optgroup label="'+(t==='income'?'Доходы компании':'Расходы компании')+'">'+opts(items,false)+'</optgroup><optgroup label="Только движение денег (ДДС)">'+opts(cash,true)+'</optgroup>';
- if(preferCash)$('txCategory').value='Прочее движение';
- syncTxAccounting();
+ const primary=t==='expense'?MAIN_EXPENSE_CATS.filter(x=>actual.includes(x)):actual;
+ const other=actual.filter(x=>!primary.includes(x));
+ const cashGroup='<optgroup label="Только движение денег (ДДС)">'+opts(cash,true)+'</optgroup>';
+ const profitGroup='<optgroup label="'+(t==='income'?'Доходы компании':'Основные расходы')+'">'+opts(primary,false)+'</optgroup>'+(other.length?'<optgroup label="Другие расходы">'+opts(other,false)+'</optgroup>':'');
+ $('txCategory').innerHTML='<option value="">Выберите категорию</option>'+(txCategoryMode==='dds'?cashGroup+profitGroup:profitGroup);
+ $('txCategory').value='';syncTxAccounting();
 }
-$('txType').onchange=()=>updateCats($('txCashOnly').checked);$('txCategory').onchange=syncTxAccounting;
+function txCategoryOptions(query=''){
+ const q=normalizeCategorySearch(query);
+ const rows=[...$('txCategory').options].filter(o=>o.value&&!o.disabled).map((o,i)=>({value:o.value,label:o.textContent,group:o.parentElement?.label||'Категории',i}));
+ if(!q)return rows;
+ const terms=q.split(/\s+/);
+ return rows.map(x=>{
+  const label=normalizeCategorySearch(x.label),hay=label+' '+normalizeCategorySearch(CATEGORY_ALIASES[x.value]||'');
+  const rank=label===q?0:label.startsWith(q)?1:label.includes(q)?2:terms.every(t=>hay.includes(t))?3:99;
+  return {...x,rank};
+ }).filter(x=>x.rank<99).sort((a,b)=>a.rank-b.rank||a.i-b.i)
+}
+function closeTxCategoryMenu(){
+ const menu=$('txCategoryMenu'),input=$('txCategorySearch');if(!menu||!input)return;
+ menu.hidden=true;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');activeCategoryIndex=-1;
+}
+function syncTxCategoryPicker(){
+ const input=$('txCategorySearch');if(!input)return;
+ const option=$('txCategory').selectedOptions[0];input.value=option?.value?option.textContent:'';
+ input.setCustomValidity('');closeTxCategoryMenu();
+}
+function chooseTxCategory(value){
+ const select=$('txCategory');
+ if(![...select.options].some(o=>o.value===value&&o.value&&!o.disabled))return;
+ select.value=value;syncTxAccounting();
+}
+function renderTxCategoryMenu(query=''){
+ const menu=$('txCategoryMenu'),input=$('txCategorySearch');
+ categoryMatches=txCategoryOptions(query);activeCategoryIndex=-1;menu.replaceChildren();
+ let group='';
+ for(const [index,row] of categoryMatches.entries()){
+  if(row.group!==group){group=row.group;const label=document.createElement('div');label.className='category-group';label.textContent=group;menu.append(label)}
+  const item=document.createElement('button');item.type='button';item.className='category-choice';item.id='tx-cat-'+index;item.setAttribute('role','option');item.setAttribute('aria-selected','false');item.tabIndex=-1;item.textContent=row.label;
+  item.addEventListener('pointerdown',e=>{e.preventDefault();chooseTxCategory(row.value)});item.addEventListener('click',()=>chooseTxCategory(row.value));menu.append(item);
+ }
+ if(!categoryMatches.length){const empty=document.createElement('div');empty.className='category-group';empty.textContent='Ничего не найдено';menu.append(empty)}
+ menu.hidden=false;input.setAttribute('aria-expanded','true');input.removeAttribute('aria-activedescendant');
+}
+function activateTxCategory(index){
+ if(!categoryMatches.length)return;activeCategoryIndex=(index+categoryMatches.length)%categoryMatches.length;
+ for(const el of $('txCategoryMenu').querySelectorAll('[role=option]'))el.setAttribute('aria-selected',String(el.id==='tx-cat-'+activeCategoryIndex));
+ const el=$('tx-cat-'+activeCategoryIndex);if(el){$('txCategorySearch').setAttribute('aria-activedescendant',el.id);el.scrollIntoView({block:'nearest'})}
+}
+function autoChooseTypedCategory(){
+ const input=$('txCategorySearch'),val=normalizeCategorySearch(input.value);
+ if(!val)return false;
+ const matches=txCategoryOptions(val),exact=matches.find(x=>normalizeCategorySearch(x.label)===val);
+ if(exact||matches.length===1){chooseTxCategory((exact||matches[0]).value);return true}
+ return false;
+}
+function initTxCategoryPicker(){
+ const select=$('txCategory'),input=$('txCategorySearch'),menu=$('txCategoryMenu'),toggle=$('txCategoryToggle');
+ select.required=false;select.hidden=true;select.tabIndex=-1;
+ input.required=true;input.addEventListener('focus',()=>{if(select.value){input.select();renderTxCategoryMenu()}else renderTxCategoryMenu(input.value)});
+ input.addEventListener('input',()=>{select.value='';input.setCustomValidity('');renderTxCategoryMenu(input.value)});
+ input.addEventListener('blur',()=>{if(!select.value)autoChooseTypedCategory();closeTxCategoryMenu()});
+ toggle.addEventListener('pointerdown',e=>e.preventDefault());
+ toggle.addEventListener('click',()=>{if(!menu.hidden){closeTxCategoryMenu();return}input.focus();renderTxCategoryMenu(select.value?'':input.value)});
+ input.addEventListener('keydown',e=>{
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(menu.hidden)renderTxCategoryMenu(select.value?'':input.value);activateTxCategory(activeCategoryIndex<0?(e.key==='ArrowDown'?0:categoryMatches.length-1):activeCategoryIndex+(e.key==='ArrowDown'?1:-1));return}
+  if(e.key==='Enter'&&!menu.hidden){e.preventDefault();if(categoryMatches.length)chooseTxCategory(categoryMatches[activeCategoryIndex<0?0:activeCategoryIndex].value);return}
+  if(e.key==='Escape'&&!menu.hidden){e.preventDefault();e.stopPropagation();closeTxCategoryMenu()}
+ });
+ $('txType').onchange=updateCats;select.onchange=syncTxAccounting;
+}
 $('txForm').onsubmit=async e=>{
-  e.preventDefault();syncTxAccounting();const id=$('txId').value;
+  e.preventDefault();if(!$('txCategory').value&&!autoChooseTypedCategory()){toast('Выберите категорию из списка');$('txCategorySearch').focus();return}syncTxAccounting();const id=$('txId').value;
   const item={type:$('txType').value,date:$('txDate').value,name:$('txName').value.trim(),category:$('txCategory').value,amount:Number($('txAmount').value),party:$('txParty').value.trim(),note:$('txNote').value.trim(),expense_kind:$('txType').value==='expense'&&!$('txCashOnly').checked?$('txExpenseKind').value:null,cash_only:$('txCashOnly').checked,account_id:$('txAccount').value||null,direction:$('txDirection').value};
   let payload;try{payload=bonusOperationPayload(cfoInvestorPayload(txStrategyPayload(item)))}catch(e){return toast(e.message)};await withAction(async()=>{await writeRow('finance_transactions',id,payload);closeModal();redrawConfirmed();toast('Операция сохранена в базе')});
 };
@@ -450,7 +537,7 @@ function openFunding(kind,id=''){
   $('fundingBonusMode').value=deal?'fixed':record?.reward_unknown?'unknown':record?.reward_exact!=null?'fixed':record?'percent':'fixed';$('fundingExactReward').value=record?.reward_exact??'';$('fundingLedgerNote').value=record?.ledger_note||'';
   $('fundingRate').value=record?.[deal?'fee':'rate']??(deal?'0':'12.5');$('fundingRate').max=deal?'99999999999999.99':'100';
   $('fundingPrice').value=record?.property_price??'';
-  $('fundingPercent').value=record?.fee_rate??'0.75';fillAccountSelect('fundingIssueAccount',record?.issue_account_id||'');fillAccountSelect('fundingReturnAccount',record?.return_account_id||'');
+  $('fundingPercent').value=record?.fee_rate??'0.75';fillAccountSelect('fundingIssueAccount',record?record.issue_account_id||'':defaultCashAccountId());fillAccountSelect('fundingReturnAccount',record?record.return_account_id||'':defaultCashAccountId());
   // Existing manually-entered deals must keep their exact stored fee when opened.
   $('fundingFeeMode').value=deal&&(!record||(record.property_price!=null&&record.fee_rate!=null&&Math.abs(commission(record.property_price,record.fee_rate)-record.fee)<.005))?'percent':'manual';
   $('fundingIssued').value=record?.issue_date||today();$('fundingDue').value=record?.due||(deal?'':addDays(today(),7));$('fundingDue').required=!deal;$('fundingDue').min=$('fundingIssued').value;
@@ -551,7 +638,6 @@ function bonusOperationPayload(item){
  if(!id)return item;
  if(!state.bonuses.some(b=>b.id===id))throw Error('Выберите существующую сделку «Бонус».');
  if(item.date>today())throw Error('Укажите фактическую дату, не позже сегодняшнего дня.');
- if(!item.account_id)throw Error('Укажите денежный счёт для операции.');
  if(kind==='refund'){
   const t=bonusOperationTotals(id,$('txId').value);
   if(Number(item.amount)>roundMoney(t.booking-t.refund)&&!confirm('Возврат превышает привязанную бронь. Если бронь уже внесена в журнал, сначала свяжите её со сделкой. Всё равно сохранить фактический возврат?'))throw Error('Возврат не сохранён.');
@@ -559,35 +645,28 @@ function bonusOperationPayload(item){
  item.direction='bonus';return item;
 }
 // Quick Bonus operations: the deal and classification are fixed by the row.
-function bonusQuickCashAccount(b){
- const active=state.accounts.filter(a=>a.active&&a.kind==='cash');
- const named=active.filter(a=>a.name.trim().toLocaleLowerCase('ru-RU')==='наличные');
- return {active,preferred:named.length===1?named[0]:active.length===1?active[0]:active.find(a=>a.id===b.issue_account_id)||null};
-}
 function openBonusOperation(id,kind){
  if(!canWrite()||busy)return;
  const b=state.bonuses.find(x=>x.id===id);
  if(!b||!['kv','booking','refund'].includes(kind))return;
- const cash=bonusQuickCashAccount(b);
- if(!cash.active.length)return toast('Добавьте активный денежный счёт «Наличные» в разделе «Денежные счета».');
  const isIncome=kind==='booking',title=kind==='kv'?'Выплатить КВ':isIncome?'Получить бронь':'Вернуть бронь';
  const totals=bonusOperationTotals(id);
  const previousRealtors=[...new Set(bonusOperationRows(id).filter(t=>bonusOperationKind(t)==='kv'&&t.party?.trim()).map(t=>t.party.trim()))];
  const fields=[
   {key:'amount',label:'Сумма, ₽',type:'number',required:true,value:kind==='refund'&&totals.booking>totals.refund?roundMoney(totals.booking-totals.refund):'',min:'.01',max:maxCash,step:'.01',placeholder:'Введите сумму'},
   {key:'date',label:'Дата',type:'date',value:today(),max:today(),required:true},
-  ...(!cash.preferred?[{key:'account',label:'Касса',type:'select',required:true,options:[['','Выберите кассу'],...cash.active.map(a=>[a.id,a.name])],value:''}]:[]),
+  {key:'account',label:'Денежный счёт',type:'select',options:accountOptions(true),value:defaultCashAccountId(),note:'Без счёта — операция не изменит остаток конкретного счёта.'},
   ...(kind==='kv'?[{key:'realtor',label:'Риелтор (необязательно)',value:previousRealtors.length===1?previousRealtors[0]:'',maxLength:240,placeholder:'ФИО риелтора'}]:[]),
   {key:'note',label:'Комментарий (необязательно)',type:'text',maxLength:1000,placeholder:'При необходимости'}
  ];
- openFinanceEditor(title+' · '+b.name,'Программа «Бонус» · '+(cash.preferred?cash.preferred.name:'Наличные')+' · '+(isIncome?'Доход':'Расход'),fields,v=>{
+ openFinanceEditor(title+' · '+b.name,'Программа «Бонус» · '+(isIncome?'Доход':'Расход'),fields,v=>{
   if(!canWrite())throw Error('Нет прав на сохранение операции.');
   if(!state.bonuses.some(x=>x.id===id))throw Error('Сделка не найдена. Обновите список.');
   const amount=checkedAmount(v.amount),date=v.date;
   if(!date||date>today())throw Error('Укажите фактическую дату, не позже сегодняшнего дня.');
-  const account=state.accounts.find(a=>a.id===(cash.preferred?.id||v.account)&&a.active&&a.kind==='cash');
-  if(!account)throw Error('Касса недоступна. Закройте форму и повторите.');
-  if(date<account.opening_date)throw Error('Дата раньше начального остатка кассы. Проверьте дату.');
+  const account=v.account?state.accounts.find(a=>a.id===v.account&&a.active):null;
+  if(v.account&&!account)throw Error('Счёт недоступен. Закройте форму и повторите.');
+  if(account&&date<account.opening_date)throw Error('Дата раньше начального остатка счёта. Проверьте дату.');
   if(kind==='refund'){
    const t=bonusOperationTotals(id);
    if(amount>roundMoney(t.booking-t.refund)&&!confirm('Возврат превышает привязанную бронь. Если поступление уже есть в журнале, свяжите его со сделкой. Сохранить фактический возврат?'))throw Error('Возврат не сохранён.');
@@ -597,10 +676,10 @@ function openBonusOperation(id,kind){
    name:((kind==='kv'?'КВ риелтору':isIncome?'Бронь':'Возврат брони')+': '+b.name).slice(0,240),
    category:BONUS_OP_CATS[kind],amount,party:kind==='kv'?(v.realtor||'').trim():b.name.slice(0,240),
    note:(v.note||'').trim(),expense_kind:isIncome?null:'variable',
-   cash_only:false,account_id:account.id,direction:'bonus',bonus_operation_id:id,
+   cash_only:false,account_id:account?.id||null,direction:'bonus',bonus_operation_id:id,
    fund_key:null,property_bonus_id:null,investor_id:null
   };
-  return savePlanningRow('finance_transactions','',payload,isIncome?'Бронь внесена в кассу':'Выплата внесена в кассу');
+  return savePlanningRow('finance_transactions','',payload,isIncome?'Бронь сохранена':'Выплата сохранена');
  },'Сохранить');
 }
 function existingBonusOperationKind(t){
@@ -1299,14 +1378,20 @@ const accountKinds={bank:'Расчётный счёт',cash:'Касса / нал
 const dirOptions=Object.entries(directionLabels);
 const treasuryRecord=(kind,id)=>(kind==='deal'?state.deals:state.bonuses).find(x=>x.id===id);
 function accountName(id){if(!id)return 'Без счёта';const a=state.accounts.find(x=>x.id===id);return a?a.name+(a.active?'':' (архив)'):'Счёт не найден'}
+function orderedAccounts(selected=''){
+ const priority=a=>a.active&&a.kind==='cash'?(a.name.trim().toLocaleLowerCase('ru-RU')==='наличные'?0:1):2;
+ return state.accounts.filter(a=>a.active||a.id===selected).slice().sort((a,b)=>priority(a)-priority(b));
+}
+function defaultCashAccountId(){return orderedAccounts().find(a=>a.active&&a.kind==='cash')?.id||''}
 function accountOptions(includeBlank=true,selected=''){
-  return [...(includeBlank?[['','Без счёта']]:[['','Выберите счёт']]),...state.accounts.filter(a=>a.active||a.id===selected).map(a=>[a.id,a.name+(a.active?'':' (архив)')])];
+ const rows=orderedAccounts(selected).map(a=>[a.id,a.name+(a.active?'':' (архив)')]);
+ return includeBlank?[...rows,['','Без счёта']]:[['','Выберите счёт'],...rows];
 }
 function fillOptions(el,options,value=''){
   el.replaceChildren(...options.map(([v,t])=>new Option(t,v)));
   if(options.some(([v])=>v===String(value??'')))el.value=String(value??'');
 }
-function fillAccountSelect(id,value=''){fillOptions($(id),accountOptions(true,value),value)}
+function fillAccountSelect(id,value=defaultCashAccountId()){fillOptions($(id),accountOptions(true,value),value)}
 function categoryOptions(type,extra){const cats=type==='income'?incomeCats:expenseCats;return [...new Set([...cats,...(extra?[extra]:[])])].map(x=>[x,x])}
 function categoryDirection(x){if(x.bonus_operation_id)return 'bonus';if(x.property_bonus_id&&x.type==='income'&&x.category==='Комиссия застройщика')return 'bonus';if(x.category==='Комиссия застройщика'&&x.type==='income')return 'commission';if(x.category==='Доход программы «Бонус»'&&x.type==='income')return 'bonus';if(x.category===TAX_PAYMENT_CATEGORY&&x.type==='expense')return 'general';return ['commission','bonus'].includes(x.direction)?x.direction:'general'}
 function receiptIncome(kind,id){return state.transactions.find(x=>x[kind==='deal'?'source_deal_id':'source_bonus_id']===id)}
@@ -1594,7 +1679,7 @@ function editPlanned(id=''){
  {key:'category',label:'Категория',type:'select',options:categoryOptions(p?.type||'expense',p?.category),value:p?.category||expenseCats[0],required:true},
  {key:'amount',label:'Сумма, ₽',type:'number',min:'.01',max:maxCash,step:'.01',required:true,value:p?.amount},
  {key:'due',label:'Ожидаемая дата',type:'date',value:p?.due||today(),required:true},
- {key:'account_id',label:'Денежный счёт',type:'select',options:accountOptions(true,p?.account_id),value:p?.account_id||''},
+ {key:'account_id',label:'Денежный счёт',type:'select',options:accountOptions(true,p?.account_id),value:p?p.account_id||'':defaultCashAccountId()},
  {key:'direction',label:'Направление',type:'select',options:dirOptions,value:p?.direction||'general'},
  {key:'note',label:'Комментарий',type:'textarea',maxLength:4000,value:p?.note}
  ],v=>{if(v.type==='income'&&v.category==='Комиссия застройщика'&&(propertyCommissionEvents().length||state.deals.some(x=>x.status!=='Возвращено'&&x.fee>0))&&!confirm('Комиссии объектов и сделок уже учитываются автоматически. Подтвердите, что этот платёж не относится к ним и является отдельным доходом.'))return false;if(v.type==='income'&&v.category==='Доход программы «Бонус»'&&state.bonuses.some(x=>x.status!=='Возвращено')&&!confirm('Вознаграждения «Бонуса» уже включаются автоматически. Этот платёж — отдельный доход?'))return false;if(!p&&v.category==='Проценты инвесторам'&&state.investors.some(x=>!x.archived)&&!confirm('Выплаты по договорам инвесторов уже включены в календарь. Этот платёж относится к другому обязательству?'))return false;return savePlanningRow('finance_planned_payments',id,{...v,name:checkedName(v.name),amount:checkedAmount(v.amount),account_id:v.account_id||null},'Плановый платёж сохранён')});
@@ -1627,7 +1712,7 @@ function openReceipt(kind,id){
  if(!canWrite())return;const x=treasuryRecord(kind,id);if(kind==='bonus'&&x?.reward_unknown){toast('Сначала укажите фактическое вознаграждение или ставку');openFunding(kind,id);return}if(!x||receiptIncome(kind,id))return toast('Доход уже связан с возвратом');
  const margin=fundingMargin(kind,x),category=kind==='deal'?'Комиссия застройщика':'Доход программы «Бонус»';
  const matches=state.transactions.filter(t=>t.type==='income'&&t.category===category&&Number(t.amount)===margin&&t.date>=x.issue_date&&!t.source_mode&&!t.cash_only&&!t.property_bonus_id);
- const existing=matches.length===1?matches[0]:null,date=existing?.date||x.received_at||today(),account=existing?.account_id||x.return_account_id||x.issue_account_id||'';
+ const existing=matches.length===1?matches[0]:null,date=existing?.date||x.received_at||today(),account=existing?(existing.account_id||''):(x.return_account_id||x.issue_account_id||defaultCashAccountId());
  const fields=[
  {key:'date',label:'Фактическая дата возврата',type:'date',min:x.issue_date,max:today(),value:date,required:true},
  {key:'account',label:'Счёт возврата основной суммы и дохода',type:'select',options:accountOptions(true,account),value:account}
@@ -1648,7 +1733,7 @@ function assignIssueAccount(kind,id){
  openFinanceEditor('Счёт выдачи',x.name+' · '+money(fundingPrincipal(kind,x)),[{key:'account',label:'Денежный счёт',type:'select',options:accountOptions(true,x.issue_account_id),value:x.issue_account_id||''}],v=>savePlanningRow(kind==='deal'?'finance_deals':'finance_bonuses',id,{issue_account_id:v.account||null},'Счёт выдачи сохранён'));
 }
 
-initMobileTables();render();renderDocuments();
+initTxCategoryPicker();initMobileTables();render();renderDocuments();
 if(!api){
   if(sessionStore.getItem(FINANCE_AUTH_KEY))showStartup('Вход сохранён. Библиотека подключения не загрузилась — повторите подключение.',true);
   else showLogin('Библиотека подключения не загрузилась. Проверьте сеть и обновите страницу.');
