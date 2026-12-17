@@ -531,7 +531,7 @@ function bonusOperationMarkup(b){
  const net=roundMoney(actualReward+t.net);
  const history=rows.map(x=>'<div class="bonus-op-record"><button type="button" class="finance-link" onclick="openLinkedRecord(\'transaction:'+esc(x.id)+'\')">'+esc(x.category)+'</button><div><b class="'+(x.type==='income'?'bonus-op-book':'bonus-op-kv')+'">'+signedMoney((x.type==='income'?1:-1)*Number(x.amount))+'</b> · '+fmtDate(x.date)+'</div><div class="statnote">'+esc(x.party||'')+' · '+esc(accountName(x.account_id))+'</div><div class="bonus-op-actions">'+(canWrite()?'<button type="button" class="btn" onclick="editTx(\''+esc(x.id)+'\')">Изменить</button>':'')+docCell('transaction',x.id)+'</div></div>').join('');
  const action=(kind,label,cls='')=>'<button type="button" class="btn '+cls+'" onclick="openBonusOperation(\''+esc(b.id)+'\',\''+kind+'\')">'+label+'</button>';
- return '<div class="bonus-op-details"><div class="statnote">КВ: <b class="bonus-op-kv">'+money(t.kv)+'</b></div><div class="statnote">Бронь: <b class="bonus-op-book">'+money(t.booking)+'</b></div>'+(t.refund?'<div class="statnote">Возврат: '+money(t.refund)+'</div>':'')+(t.retained?'<div class="statnote">Удержано: '+money(t.retained)+'</div>':'')+'<details><summary>'+(canWrite()?'КВ / бронь':'Операции')+(rows.length?' ('+rows.length+')':'')+'</summary>'+(canWrite()?'<div class="bonus-op-actions">'+action('kv','− КВ')+action('booking','+ Бронь')+action('refund','− Возврат')+'<button type="button" class="btn" onclick="linkExistingBonusOperation(\''+esc(b.id)+'\')">Связать внесённое</button></div>':'')+'<div class="statnote">Бронь за минусом возвратов: '+signedMoney(roundMoney(t.booking-t.refund))+'</div><div class="bonus-op-total">Результат «Бонуса» с КВ и бронью: '+signedMoney(net)+'</div><div class="statnote">Фактическое вознаграждение, КВ и бронь; без комиссии застройщика и общих расходов.</div><div class="bonus-op-history">'+(history||'<span class="statnote">Привязанных операций пока нет.</span>')+'</div></details></div>';
+ return '<div class="bonus-op-details"><div class="statnote">КВ: <b class="bonus-op-kv">'+money(t.kv)+'</b></div><div class="statnote">Бронь: <b class="bonus-op-book">'+money(t.booking)+'</b></div>'+(t.refund?'<div class="statnote">Возврат: '+money(t.refund)+'</div>':'')+(t.retained?'<div class="statnote">Удержано: '+money(t.retained)+'</div>':'')+(canWrite()?'<div class="bonus-op-actions bonus-op-quick">'+action('kv','− КВ','bonus-kv-button')+action('booking','+ Бронь','bonus-book-button')+action('refund','− Возврат','bonus-kv-button')+'</div>':'')+'<details><summary>История'+(rows.length?' ('+rows.length+')':'')+'</summary>'+(canWrite()?'<div class="bonus-op-actions"><button type="button" class="btn" onclick="linkExistingBonusOperation(\''+esc(b.id)+'\')">Связать внесённое</button></div>':'')+'<div class="statnote">Бронь за минусом возвратов: '+signedMoney(roundMoney(t.booking-t.refund))+'</div><div class="bonus-op-total">Результат «Бонуса» с КВ и бронью: '+signedMoney(net)+'</div><div class="statnote">Фактическое вознаграждение, КВ и бронь; без комиссии застройщика и общих расходов.</div><div class="bonus-op-history">'+(history||'<span class="statnote">Привязанных операций пока нет.</span>')+'</div></details></div>';
 }
 function currentBonusOperationKind(){return bonusOperationKind({type:$('txType').value,category:$('txCategory').value,cash_only:$('txCashOnly').checked})}
 function syncBonusOperationTx(){
@@ -552,24 +552,56 @@ function bonusOperationPayload(item){
  if(!state.bonuses.some(b=>b.id===id))throw Error('Выберите существующую сделку «Бонус».');
  if(item.date>today())throw Error('Укажите фактическую дату, не позже сегодняшнего дня.');
  if(!item.account_id)throw Error('Укажите денежный счёт для операции.');
- if(kind==='kv'&&!item.party.trim())throw Error('Укажите риелтора в поле «Контрагент / проект».');
  if(kind==='refund'){
   const t=bonusOperationTotals(id,$('txId').value);
   if(Number(item.amount)>roundMoney(t.booking-t.refund)&&!confirm('Возврат превышает привязанную бронь. Если бронь уже внесена в журнал, сначала свяжите её со сделкой. Всё равно сохранить фактический возврат?'))throw Error('Возврат не сохранён.');
  }
  item.direction='bonus';return item;
 }
+// Quick Bonus operations: the deal and classification are fixed by the row.
+function bonusQuickCashAccount(b){
+ const active=state.accounts.filter(a=>a.active&&a.kind==='cash');
+ const named=active.filter(a=>a.name.trim().toLocaleLowerCase('ru-RU')==='наличные');
+ return {active,preferred:named.length===1?named[0]:active.length===1?active[0]:active.find(a=>a.id===b.issue_account_id)||null};
+}
 function openBonusOperation(id,kind){
- if(!canWrite())return;const b=state.bonuses.find(x=>x.id===id);
+ if(!canWrite()||busy)return;
+ const b=state.bonuses.find(x=>x.id===id);
  if(!b||!['kv','booking','refund'].includes(kind))return;
- openTx(kind==='booking'?'income':'expense');
- $('txCategory').value=BONUS_OP_CATS[kind];syncTxAccounting();
- $('txBonusOperation').value=id;syncBonusOperationTx();
- $('txName').value=(kind==='kv'?'КВ риелтору':kind==='booking'?'Бронь':'Возврат брони')+': '+b.name;
- $('txParty').value=kind==='kv'?'':b.name;
- $('txExpenseKind').value='variable';fillAccountSelect('txAccount',b.issue_account_id||'');
- $('modalTitle').textContent=(kind==='kv'?'Выплата КВ риелтору':kind==='booking'?'Получение брони':'Возврат брони')+' · '+b.name;
- if(kind==='refund'){const t=bonusOperationTotals(id);if(t.booking>t.refund)$('txAmount').value=roundMoney(t.booking-t.refund)}
+ const cash=bonusQuickCashAccount(b);
+ if(!cash.active.length)return toast('Добавьте активный денежный счёт «Наличные» в разделе «Денежные счета».');
+ const isIncome=kind==='booking',title=kind==='kv'?'Выплатить КВ':isIncome?'Получить бронь':'Вернуть бронь';
+ const totals=bonusOperationTotals(id);
+ const previousRealtors=[...new Set(bonusOperationRows(id).filter(t=>bonusOperationKind(t)==='kv'&&t.party?.trim()).map(t=>t.party.trim()))];
+ const fields=[
+  {key:'amount',label:'Сумма, ₽',type:'number',required:true,value:kind==='refund'&&totals.booking>totals.refund?roundMoney(totals.booking-totals.refund):'',min:'.01',max:maxCash,step:'.01',placeholder:'Введите сумму'},
+  {key:'date',label:'Дата',type:'date',value:today(),max:today(),required:true},
+  ...(!cash.preferred?[{key:'account',label:'Касса',type:'select',required:true,options:[['','Выберите кассу'],...cash.active.map(a=>[a.id,a.name])],value:''}]:[]),
+  ...(kind==='kv'?[{key:'realtor',label:'Риелтор (необязательно)',value:previousRealtors.length===1?previousRealtors[0]:'',maxLength:240,placeholder:'ФИО риелтора'}]:[]),
+  {key:'note',label:'Комментарий (необязательно)',type:'text',maxLength:1000,placeholder:'При необходимости'}
+ ];
+ openFinanceEditor(title+' · '+b.name,'Программа «Бонус» · '+(cash.preferred?cash.preferred.name:'Наличные')+' · '+(isIncome?'Доход':'Расход'),fields,v=>{
+  if(!canWrite())throw Error('Нет прав на сохранение операции.');
+  if(!state.bonuses.some(x=>x.id===id))throw Error('Сделка не найдена. Обновите список.');
+  const amount=checkedAmount(v.amount),date=v.date;
+  if(!date||date>today())throw Error('Укажите фактическую дату, не позже сегодняшнего дня.');
+  const account=state.accounts.find(a=>a.id===(cash.preferred?.id||v.account)&&a.active&&a.kind==='cash');
+  if(!account)throw Error('Касса недоступна. Закройте форму и повторите.');
+  if(date<account.opening_date)throw Error('Дата раньше начального остатка кассы. Проверьте дату.');
+  if(kind==='refund'){
+   const t=bonusOperationTotals(id);
+   if(amount>roundMoney(t.booking-t.refund)&&!confirm('Возврат превышает привязанную бронь. Если поступление уже есть в журнале, свяжите его со сделкой. Сохранить фактический возврат?'))throw Error('Возврат не сохранён.');
+  }
+  const payload={
+   type:isIncome?'income':'expense',date,
+   name:((kind==='kv'?'КВ риелтору':isIncome?'Бронь':'Возврат брони')+': '+b.name).slice(0,240),
+   category:BONUS_OP_CATS[kind],amount,party:kind==='kv'?(v.realtor||'').trim():b.name.slice(0,240),
+   note:(v.note||'').trim(),expense_kind:isIncome?null:'variable',
+   cash_only:false,account_id:account.id,direction:'bonus',bonus_operation_id:id,
+   fund_key:null,property_bonus_id:null,investor_id:null
+  };
+  return savePlanningRow('finance_transactions','',payload,isIncome?'Бронь внесена в кассу':'Выплата внесена в кассу');
+ },'Сохранить');
 }
 function existingBonusOperationKind(t){
  if(t.bonus_operation_id||cashDealRelated(t.id)||t.cash_only||t.source_mode||t.source_deal_id||t.source_bonus_id||t.property_bonus_id||t.investor_id||t.date>today())return '';
