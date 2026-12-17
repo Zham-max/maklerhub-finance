@@ -700,7 +700,7 @@ function linkExistingBonusOperation(id){
  const rows=state.transactions.filter(t=>existingBonusOperationKind(t)).sort((a,b)=>b.date.localeCompare(a.date));
  if(!rows.length)return toast('Нет подходящих непривязанных КВ или броней.');
  openFinanceEditor('Связать внесённое · '+b.name,'Сумма, дата, счёт и документы сохранятся. Дубликат не создаётся. Ранее внесённое КВ получит категорию «КВ риелторам».',[
- {key:'transaction',label:'Операция',type:'select',required:true,options:[['','Выберите запись'],...rows.map(t=>[t.id,fmtDate(t.date)+' · '+t.name+' · '+signedMoney((t.type==='income'?1:-1)*Number(t.amount))+' · '+accountName(t.account_id)])],value:''}
+ {key:'transaction',label:'Операция',type:'select',required:true,options:[['','Выберите запись'],...rows.map(t=>[t.id,fmtDate(t.date)+' · '+t.name+(t.party?' · '+t.party:'')+' · '+signedMoney((t.type==='income'?1:-1)*Number(t.amount))+' · '+accountName(t.account_id)])],value:''}
  ],v=>{
   const t=state.transactions.find(x=>x.id===v.transaction),kind=t&&existingBonusOperationKind(t);
   if(!kind)throw Error('Операция уже связана или недоступна. Обновите список.');
@@ -710,7 +710,42 @@ function linkExistingBonusOperation(id){
  },'Связать');
 }
 
+// Show actual journal bookings even when no Bonus financing exists yet.
+function unlinkedBonusBookings(){
+ return state.transactions.filter(t=>['booking','retained','refund'].includes(existingBonusOperationKind(t))).slice().sort((a,b)=>b.date.localeCompare(a.date)||String(b.created_at||'').localeCompare(String(a.created_at||'')));
+}
+function renderUnlinkedBonusBookings(){
+ const rows=unlinkedBonusBookings(),card=$('bonusUnlinkedCard');
+ if(!card)return;
+ card.classList.toggle('hidden',!rows.length);
+ $('bonusUnlinkedCount').textContent='('+rows.length+')';
+ const income=roundMoney(rows.filter(t=>t.type==='income').reduce((n,t)=>n+Number(t.amount),0));
+ const refund=roundMoney(rows.filter(t=>t.type==='expense').reduce((n,t)=>n+Number(t.amount),0));
+ $('bonusUnlinkedTotals').textContent='Получено: '+money(income)+' · Возвращено: '+money(refund);
+ $('bonusUnlinkedList').innerHTML=rows.map(t=>{
+  const label=t.party? t.party+' · '+t.name:t.name;
+  return '<div class="bonus-unlinked-row"><div class="bonus-unlinked-name"><button type="button" class="finance-link" onclick="openLinkedRecord(\'transaction:'+esc(t.id)+'\')">'+esc(label)+'</button><div class="statnote">'+fmtDate(t.date)+' · '+esc(accountName(t.account_id))+' · '+esc(directionLabels[t.direction]||'Общее')+'</div></div><b class="bonus-unlinked-amount '+(t.type==='income'?'bonus-op-book':'bonus-op-kv')+'">'+signedMoney((t.type==='income'?1:-1)*Number(t.amount))+'</b>'+ (canWrite()?'<button type="button" class="btn" onclick="linkBookingToBonus(\''+esc(t.id)+'\')">Привязать</button>':'')+'</div>';
+ }).join('');
+}
+function linkBookingToBonus(txId){
+ if(!canWrite())return;
+ const t=unlinkedBonusBookings().find(x=>x.id===txId);if(!t)return toast('Операция уже привязана или недоступна.');
+ const deals=state.bonuses.slice().sort((a,b)=>b.issue_date.localeCompare(a.issue_date));
+ if(!deals.length)return toast('Сначала создайте сделку «Бонус».');
+ openFinanceEditor('Привязать бронь к сделке',fmtDate(t.date)+' · '+(t.party?t.party+' · ':'')+t.name+' · '+signedMoney((t.type==='income'?1:-1)*Number(t.amount))+'. Сумма, дата, счёт и документы сохранятся.',[
+  {key:'bonus',label:'Сделка «Бонус»',type:'select',required:true,options:[['','Выберите клиента'],...deals.map(b=>[b.id,b.name+' · '+fmtDate(b.issue_date)+' · '+money(b.amount)])],value:''}
+ ],v=>{
+  const current=unlinkedBonusBookings().find(x=>x.id===txId);
+  if(!current||!state.bonuses.some(b=>b.id===v.bonus))throw Error('Операция или сделка недоступна. Обновите список.');
+  return withAction(async()=>{
+   const row=ensure(await api.from('finance_transactions').update({bonus_operation_id:v.bonus,direction:'bonus'}).eq('id',txId).is('bonus_operation_id',null).eq('category',current.category).eq('updated_at',current.updated_at).select('*').single());
+   mergeServerRow('finance_transactions',row);redrawConfirmed();toast('Бронь привязана без создания новой операции');
+  });
+ },'Привязать');
+}
+
 function renderBonus(){
+  renderUnlinkedBonusBookings();
   const a=state.bonuses.slice().sort((a,b)=>b.issue_date.localeCompare(a.issue_date)),pending=a.filter(x=>x.status!=='Возвращено');
   $('bonusRateWarning').classList.toggle('hidden',!pending.some(x=>x.reward_unknown));
   $('bonusIssued').textContent=money(sum(a));$('bonusExpected').textContent=money(sum(pending.map(x=>({amount:x.amount+x.reward}))));$('bonusIncome').textContent=money(sum(pending.map(x=>({amount:x.reward}))));$('bonusCount').textContent=pending.length;
