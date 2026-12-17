@@ -305,13 +305,13 @@ async function removeRow(table,id){
 }
 let txCategoryMode='profit';
 function openTx(type='expense',cashOnly=false){
-  if(!canWrite())return; $('txForm').reset();$('txId').value='';$('txType').value=type;$('txDate').value=today();txCategoryMode=cashOnly?'dds':'profit';updateCats();fillAccountSelect('txAccount');$('txDirection').value='general';fillStrategyTx(null);cfoFillInvestorTx(null);fillBonusOperationTx(null);$('modalTitle').textContent='Новая операция';$('modal').classList.add('open');
+  if(!canWrite())return; $('txForm').reset();$('txId').value='';$('txType').value=type;$('txDate').value=today();txCategoryMode=cashOnly?'dds':'profit';updateCats();fillAccountSelect('txAccount');$('txDirection').value='general';fillStrategyTx(null);cfoFillInvestorTx(null);fillBonusOperationTx(null);$('modalTitle').textContent=txCategoryMode==='dds'?'Только движение денег (ДДС)':type==='income'?'Новый доход':'Новый расход';$('modal').classList.add('open');
 }
 function closeModal(){closeTxCategoryMenu();$('modal').classList.remove('open')}
 function syncTxAccounting(){
  const t=$('txType').value,c=$('txCategory'),cash=c.selectedOptions[0]?.dataset.cash==='true';$('txCashOnly').checked=cash;
  $('expenseKindField').classList.toggle('hidden',!c.value||t!=='expense'||cash);
- $('txAccountingNote').textContent=!c.value?'Выберите категорию операции.':cash?'Только ДДС — изменит денежный остаток, но не прибыль.'+(['Расчёты по сделке','Средства на сделку'].includes(c.value)?' Если эта выдача или возврат уже учтены в карточке сделки или «Бонуса», не вводите их повторно.':''):t==='income'?'Доход компании + поступление в ДДС.':'Расход компании + выплата в ДДС.';syncStrategyTx();if(!c.value)$('txFundField').classList.add('hidden');cfoSyncInvestorTx();syncBonusOperationTx();syncTxCategoryPicker();
+ $('txAccountingNote').textContent=!c.value?(txCategoryMode==='dds'?'Только ДДС — поступление или выплата без влияния на прибыль.':'Выберите категорию операции.'):cash?'Только ДДС — изменит денежный остаток, но не прибыль.'+(['Расчёты по сделке','Средства на сделку'].includes(c.value)?' Если эта выдача или возврат уже учтены в карточке сделки или «Бонуса», не вводите их повторно.':''):t==='income'?'Доход компании + поступление в ДДС.':'Расход компании + выплата в ДДС.';syncStrategyTx();if(!c.value)$('txFundField').classList.add('hidden');cfoSyncInvestorTx();syncBonusOperationTx();syncTxCategoryPicker();
 }
 // Categories: separate the P&L and DDS entry points without changing historical classifications.
 const MAIN_EXPENSE_CATS=['КВ риелторам','Зарплаты и персонал','Офисные расходы','Маркетинг и реклама','Возврат брони / задатка','Подрядчики','Продажи и развитие','Прочие расходы'];
@@ -340,7 +340,7 @@ function updateCats(){
  const other=actual.filter(x=>!primary.includes(x));
  const cashGroup='<optgroup label="Только движение денег (ДДС)">'+opts(cash,true)+'</optgroup>';
  const profitGroup='<optgroup label="'+(t==='income'?'Доходы компании':'Основные расходы')+'">'+opts(primary,false)+'</optgroup>'+(other.length?'<optgroup label="Другие расходы">'+opts(other,false)+'</optgroup>':'');
- $('txCategory').innerHTML='<option value="">Выберите категорию</option>' +profitGroup+(txCategoryMode==='dds'?cashGroup:'');
+ $('txCategory').innerHTML='<option value="">Выберите категорию</option>'+(txCategoryMode==='dds'?cashGroup:profitGroup);
  $('txCategory').value='';syncTxAccounting();
 }
 function txCategoryOptions(query=''){
@@ -412,7 +412,7 @@ function initTxCategoryPicker(){
   if(e.key==='Enter'&&!menu.hidden){e.preventDefault();if(categoryMatches.length){const match=activeCategoryIndex>=0?categoryMatches[activeCategoryIndex]:categoryMatches.find(x=>normalizeCategorySearch(x.label)===normalizeCategorySearch(input.value))||categoryMatches[0];chooseTxCategory(match.value)}return}
   if(e.key==='Escape'&&!menu.hidden){e.preventDefault();e.stopPropagation();closeTxCategoryMenu()}
  });
- $('txType').onchange=updateCats;select.onchange=syncTxAccounting;
+ $('txType').onchange=()=>{updateCats();if(!$('txId').value&&txCategoryMode!=='dds')$('modalTitle').textContent=$('txType').value==='income'?'Новый доход':'Новый расход'};select.onchange=syncTxAccounting;
 }
 $('txForm').onsubmit=async e=>{
   e.preventDefault();if(!$('txCategory').value&&!autoChooseTypedCategory()){toast('Выберите категорию из списка');$('txCategorySearch').focus();return}syncTxAccounting();const id=$('txId').value;
