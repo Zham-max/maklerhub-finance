@@ -39,7 +39,7 @@ function cfoInvestorSchedule(x,now=today(),days=90){
  if(x.due_at<=end&&m.balance>futurePrincipal)result.push({kind:'investor',id:x.id,date:x.due_at,value:-roundMoney(m.balance-futurePrincipal),account:x.account_id,label:'Возврат долга: '+x.name,detail:'Основной долг инвестору',investorPayment:'principal',expected:true});
  return result
 }
-function cfoInvestorEvents(now,days){if(!canWrite())return [];return state.investors.flatMap(x=>cfoInvestorSchedule(x,now,days))}
+function cfoInvestorEvents(now,days){if(!canManageInvestors())return [];return state.investors.flatMap(x=>cfoInvestorSchedule(x,now,days))}
 function investorStatus(x,m){
  if(x.archived)return 'Архив';
  if(m.balance<0)return 'Погашено сверх полученного — проверьте';
@@ -54,11 +54,11 @@ function renderInvestors(){
  $('investorRows').innerHTML=data.filter(({x})=>!x.archived||$('investorArchived').checked).map(({x,m})=>'<tr id="investor-row-'+esc(x.id)+'"><td><b>'+esc(x.name)+'</b><div class="statnote">'+esc(x.contract_ref||'Без номера')+' · '+fmtDate(x.start_at)+'</div><span class="finance-pill '+(x.due_at<today()&&m.balance>0?'alert':'neutral')+'">'+esc(investorStatus(x,m))+'</span></td><td>'+money(x.principal)+'</td><td>'+money(m.received)+'</td><td><b>'+money(m.balance)+'</b><div class="statnote">Проценты к оплате: '+money(m.interestDue)+'</div></td><td>'+strategyPct(Number(x.rate))+' '+(x.rate_basis==='monthly'?'в месяц':'годовых')+'<div class="statnote">'+(x.interest_schedule==='monthly'?'Ежемесячно':'В конце срока')+'</div></td><td>'+fmtDate(x.due_at)+'</td><td>'+money(m.paid)+'</td><td><div class="finance-row-actions">'+(canWrite()?'<button class="btn" onclick="editInvestor(\''+esc(x.id)+'\')">Договор</button><button class="btn" onclick="showInvestorOperations(\''+esc(x.id)+'\')">Операции</button><button class="btn" onclick="linkInvestorExisting(\''+esc(x.id)+'\')">Связать запись</button>'+(!x.archived?'<button class="btn" onclick="openInvestorPayment(\''+esc(x.id)+'\',\'received\')">＋ Поступление</button><button class="btn" onclick="openInvestorPayment(\''+esc(x.id)+'\',\'interest\')">Проценты</button><button class="btn payout" onclick="openInvestorPayment(\''+esc(x.id)+'\',\'principal\')">Возврат долга</button>':''):'')+'</div></td></tr>').join('')||'<tr><td colspan="8" class="empty">Создайте договор и свяжите уже внесённые поступления</td></tr>';
  const days=Number($('investorScheduleDays').value)||90,events=cfoInvestorEvents(today(),days).sort((a,b)=>a.date.localeCompare(b.date));
  $('investorScheduleRows').innerHTML=events.map(e=>'<tr><td>'+fmtDate(e.date)+(e.date<today()?'<div class="finance-pill alert">Просрочено</div>':'')+'</td><td>'+esc(state.investors.find(x=>x.id===e.id)?.name||'')+'</td><td>'+esc(e.detail)+'</td><td>'+money(-e.value)+'</td><td>'+cfoForecastAction(e)+'</td></tr>').join('')||'<tr><td colspan="5" class="empty">В выбранном периоде нет обязательств по привязанным договорам</td></tr>';
- const unlinked=canWrite()?state.transactions.filter(t=>!t.investor_id&&cfoInvestorTx(t)&&t.date<=today()&&!cashDealRelated(t.id)):[];$('investorUnlinkedCount').textContent=unlinked.length+' записей · '+money(unlinked.reduce((n,t)=>n+Number(t.amount),0));
+ const unlinked=canManageInvestors()?state.transactions.filter(t=>!t.investor_id&&cfoInvestorTx(t)&&t.date<=today()&&!cashDealRelated(t.id)):[];$('investorUnlinkedCount').textContent=unlinked.length+' записей · '+money(unlinked.reduce((n,t)=>n+Number(t.amount),0));
  $('investorUnlinkedRows').innerHTML=unlinked.map(t=>'<tr><td><b>'+esc(t.name)+'</b><div class="statnote">'+esc(t.category)+' · '+esc(accountName(t.account_id))+'</div></td><td>'+fmtDate(t.date)+'</td><td>'+money(t.amount)+'</td><td><button class="btn" onclick="linkOperationInvestor(\''+esc(t.id)+'\')">Связать с договором</button></td></tr>').join('')||'<tr><td colspan="4" class="empty">Нет непривязанных инвесторских операций</td></tr>';
 }
 function editInvestor(id=''){
- if(!canWrite())return;const x=state.investors.find(i=>i.id===id),m=x?cfoInvestorBalance(x):null;
+ if(!canManageInvestors())return;const x=state.investors.find(i=>i.id===id),m=x?cfoInvestorBalance(x):null;
  openFinanceEditor(x?'Изменить договор инвестора':'Новый договор инвестора','Не создаёт поступления автоматически. Свяжите уже введённые операции или зарегистрируйте фактические движения.',[
  {key:'name',label:'ФИО инвестора',required:true,maxLength:240,value:x?.name},
  {key:'contract_ref',label:'Номер договора',maxLength:160,value:x?.contract_ref||''},
@@ -81,14 +81,15 @@ function editInvestor(id=''){
  })
 }
 function openInvestorPayment(id,kind,amount=null){
- if(!canWrite())return;const x=state.investors.find(i=>i.id===id);if(!x||x.archived)return;const m=cfoInvestorBalance(x),income=kind==='received',principal=kind==='principal',cash=income||principal;
+ if(!canManageInvestors())return;const x=state.investors.find(i=>i.id===id);if(!x||x.archived)return;const m=cfoInvestorBalance(x),income=kind==='received',principal=kind==='principal',cash=income||principal;
  openTx(income?'income':'expense',cash);$('txCategory').value=income?'Привлечённые средства':principal?'Возврат привлечённых средств':'Проценты инвесторам';$('txName').value=(income?'Привлечённые средства: ':principal?'Возврат долга: ':'Проценты инвестору: ')+x.name;$('txParty').value=x.name;$('txDirection').value='general';fillAccountSelect('txAccount',x.account_id||'');$('txInvestor').value=id;
  const suggestion=amount??(income?Math.max(0,Number(x.principal)-m.received):principal?Math.max(0,m.balance):m.interestDue);$('txAmount').value=suggestion>0?roundMoney(suggestion):'';syncTxAccounting()
 }
 function investorOptions(current=''){return [['','Без привязки'],...state.investors.filter(x=>!x.archived||x.id===current).map(x=>[x.id,x.name+(x.contract_ref?' · '+x.contract_ref:'')])]}
 function cfoFillInvestorTx(record){fillOptions($('txInvestor'),investorOptions(record?.investor_id||''),record?.investor_id||'');cfoSyncInvestorTx()}
-function cfoSyncInvestorTx(){const cat=$('txCategory').value;$('txInvestorField').classList.toggle('hidden',!CFO_INVESTOR_CATS.includes(cat)||!canWrite())}
+function cfoSyncInvestorTx(){const cat=$('txCategory').value;$('txInvestorField').classList.toggle('hidden',!CFO_INVESTOR_CATS.includes(cat)||!canManageInvestors())}
 function cfoInvestorPayload(item){
+ if(isManager()){item.investor_id=null;return item;}
  const id=CFO_INVESTOR_CATS.includes(item.category)?$('txInvestor').value||null:null;item.investor_id=id;
  if(id){
   const x=state.investors.find(a=>a.id===id);if(!x)throw Error('Выберите доступный договор.');
@@ -102,7 +103,7 @@ function cfoInvestorPayload(item){
  return item
 }
 function linkOperationInvestor(txId,preferred=''){
- if(!canWrite())return;const t=state.transactions.find(x=>x.id===txId);if(!t||!cfoInvestorTx(t)||cashDealRelated(t.id))return;
+ if(!canManageInvestors())return;const t=state.transactions.find(x=>x.id===txId);if(!t||!cfoInvestorTx(t)||cashDealRelated(t.id))return;
  openFinanceEditor('Связать существующую операцию',t.name+' · '+money(t.amount)+'. Сумма и дата останутся прежними.',[{key:'investor',label:'Договор',type:'select',options:investorOptions(preferred||t.investor_id||''),required:true,value:preferred||t.investor_id||''}],v=>{
   const i=state.investors.find(a=>a.id===v.investor);if(!i)throw Error('Сначала создайте договор.');
   if(t.date>today()||t.category==='Привлечённые средства'&&t.date<i.start_at)throw Error('Проверьте дату договора и поступления.');
@@ -110,7 +111,7 @@ function linkOperationInvestor(txId,preferred=''){
  })
 }
 function linkInvestorExisting(id){
- if(!canWrite())return;const x=state.investors.find(i=>i.id===id);if(!x)return;
+ if(!canManageInvestors())return;const x=state.investors.find(i=>i.id===id);if(!x)return;
  const unlinked=state.transactions.filter(t=>!t.investor_id&&cfoInvestorTx(t)&&!cashDealRelated(t.id)&&t.date<=today());
  if(!unlinked.length)return toast('Нет непривязанных операций');
  openFinanceEditor('Связать существующее движение',x.name+' · не создаёт новую запись.',[{key:'tx',label:'Операция',type:'select',options:[['','Выберите операцию'],...unlinked.map(txOption)],required:true}],v=>{
@@ -127,7 +128,7 @@ function showInvestorOperations(id){
 function cfoInvestorBadge(t){if(!t.investor_id||!canWrite())return '';const x=state.investors.find(a=>a.id===t.investor_id);return x?'<div class="statnote">Договор: '+esc(x.name)+'</div>':''}
 function cfoForecastAction(e){
  if(e.kind==='investor'&&canWrite())return '<button class="btn" onclick="openInvestorPayment(\''+esc(e.id)+'\',\''+e.investorPayment+'\','+roundMoney(-e.value)+')">Учесть платёж</button>';
- if(e.kind==='fixed'&&isAdmin())return '<button class="btn" onclick="go(\'strategy\');strategyTab(\'fixed\')">Настроить</button>';
+ if(e.kind==='fixed'&&canManageOperations())return '<button class="btn" onclick="go(\'strategy\');strategyTab(\'fixed\')">Настроить</button>';
  return '';
 }
 /* Fixed plans: actual and manually planned amounts in the same month/category offset the recurring plan. */
@@ -211,7 +212,7 @@ function cfoFundTarget(config,key,month){
  return null
 }
 function editCfoFundTargets(){
- if(!isAdmin())return;const c=strategyConfig();openFinanceEditor('Цели фондов на месяц','Для зарплаты и рекламы пустое поле означает план постоянных расходов, для налогов — расчётный налог за месяц. Для резерва и тестов пустое поле означает «цель не задана».',STRATEGY_FUNDS.map(([k,label])=>({key:k,label:label+', ₽ / месяц',type:'number',min:0,max:1e10,step:.01,value:c.fundTargets?.[k]??'',placeholder:'Авто / не задано'})),v=>saveStrategyPatch({fundTargets:Object.fromEntries(STRATEGY_FUNDS.map(([k])=>[k,strategyNum(v[k],0,1e10)]))}))
+ if(!canManageOperations())return;const c=strategyConfig();openFinanceEditor('Цели фондов на месяц','Для зарплаты и рекламы пустое поле означает план постоянных расходов, для налогов — расчётный налог за месяц. Для резерва и тестов пустое поле означает «цель не задана».',STRATEGY_FUNDS.map(([k,label])=>({key:k,label:label+', ₽ / месяц',type:'number',min:0,max:1e10,step:.01,value:c.fundTargets?.[k]??'',placeholder:'Авто / не задано'})),v=>saveStrategyPatch({fundTargets:Object.fromEntries(STRATEGY_FUNDS.map(([k])=>[k,strategyNum(v[k],0,1e10)]))}))
 }
 
 function expectedCompanyIncome(now=today()){

@@ -19,10 +19,11 @@ function strategyConfig(){
  const versions=(Array.isArray(raw.fundVersions)?raw.fundVersions:[]).filter(v=>v&&/^\d{4}-\d{2}-\d{2}$/.test(v.date)&&v.rates&&STRATEGY_FUNDS.every(([k])=>strategyNum(v.rates[k]??(k==='tax'?0:null),0,100)!==null)&&STRATEGY_FUNDS.reduce((s,[k])=>s+Number(v.rates[k]??0),0)<=100.000001).map(v=>({date:v.date,rates:Object.fromEntries(STRATEGY_FUNDS.map(([k])=>[k,Number(v.rates[k]??0)]))})).sort((a,b)=>a.date.localeCompare(b.date));
  return {fixed,scenario,fundVersions:versions,fundTargets:Object.fromEntries(STRATEGY_FUNDS.map(([k])=>[k,strategyNum(raw.fundTargets?.[k],0,1e10)]))}
 }
-function strategyTab(key){for(const id of ['growth','fixed','funds']){$('strategy-'+id).classList.toggle('hidden',id!==key);const b=document.querySelector('[data-strategy-tab="'+id+'"]');b.classList.toggle('primary',key===id);b.setAttribute('aria-pressed',String(key===id))}if($('page-strategy').classList.contains('active'))document.querySelectorAll('.navbtn[data-page="strategy"]').forEach(b=>{const active=(b.dataset.strategyLink||'growth')===key;b.classList.toggle('active',active);if(active)$('crumb').textContent=b.textContent.trim()})}
+function strategyTab(key){if(isManager()&&key==='growth')key='fixed';for(const id of ['growth','fixed','funds']){$('strategy-'+id).classList.toggle('hidden',id!==key);const b=document.querySelector('[data-strategy-tab="'+id+'"]');b.classList.toggle('primary',key===id);b.setAttribute('aria-pressed',String(key===id))}if($('page-strategy').classList.contains('active'))document.querySelectorAll('.navbtn[data-page="strategy"]').forEach(b=>{const active=(b.dataset.strategyLink||'growth')===key;b.classList.toggle('active',active);if(active)$('crumb').textContent=b.textContent.trim()})}
 async function saveStrategyPatch(patch){
- if(!isAdmin())return false;
+ if(!canManageOperations()||(isManager()&&Object.keys(patch).some(k=>!['fixed','fundVersions','fundTargets'].includes(k))))return false;
  return withAction(async()=>{
+  if(isManager()){mergeSettings(await managerSettings(patch));redrawConfirmed();toast('Финансовый план сохранён');return;}
   const latest=ensure(await api.from('finance_settings').select('strategy_config,updated_at').eq('id',1).single());
   const next={...(latest.strategy_config||{}),...patch};
   const saved=ensure(await api.from('finance_settings').update({strategy_config:next}).eq('id',1).eq('updated_at',latest.updated_at).select(SETTINGS_FIELDS).maybeSingle());
@@ -37,13 +38,13 @@ function strategyPct(n){return n===null||!Number.isFinite(n)?'—':n.toLocaleStr
 function strategyMonth(id){const el=$(id);if(!el.value)el.value=today().slice(0,7);return el.value}
 function renderStrategyFixed(){
  const c=strategyConfig(),month=strategyMonth('strategyFixedMonth'),groups=new Map();
- $('strategyFixedRows').innerHTML=c.fixed.map((x,i)=>'<tr><td><b>'+esc(x.name)+'</b></td><td>'+esc(x.category)+'</td><td>'+(x.amount===null?'Не задано':money(x.amount))+'</td><td>'+(x.due_day==null?'Не задан':String(x.due_day))+'</td><td>'+strategyFmt(x.amount===null?null:x.amount*12)+'</td><td><div class="finance-row-actions">'+(isAdmin()?'<button class="btn" onclick="editStrategyFixed('+i+')">Изменить</button><button class="btn" onclick="deleteStrategyFixed('+i+')">Удалить</button>':'')+'</div></td></tr>').join('')||'<tr><td colspan="6" class="empty">Нет статей</td></tr>';
+ $('strategyFixedRows').innerHTML=c.fixed.map((x,i)=>'<tr><td><b>'+esc(x.name)+'</b></td><td>'+esc(x.category)+'</td><td>'+(x.amount===null?'Не задано':money(x.amount))+'</td><td>'+(x.due_day==null?'Не задан':String(x.due_day))+'</td><td>'+strategyFmt(x.amount===null?null:x.amount*12)+'</td><td><div class="finance-row-actions">'+(canManageOperations()?'<button class="btn" onclick="editStrategyFixed('+i+')">Изменить</button><button class="btn" onclick="deleteStrategyFixed('+i+')">Удалить</button>':'')+'</div></td></tr>').join('')||'<tr><td colspan="6" class="empty">Нет статей</td></tr>';
  for(const x of c.fixed){let v=groups.get(x.category)||{plan:0,actual:0,missing:false};v.plan+=x.amount||0;v.missing||=x.amount===null;groups.set(x.category,v)}
  for(const t of state.transactions.filter(x=>x.type==='expense'&&!x.cash_only&&x.expense_kind==='fixed'&&x.date.slice(0,7)===month)){let v=groups.get(t.category)||{plan:0,actual:0,missing:false};v.actual+=Number(t.amount);groups.set(t.category,v)}
  $('strategyFixedActual').innerHTML=[...groups].map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+(v.missing?'Не полностью задан':money(v.plan))+'</td><td>'+money(v.actual)+'</td><td class="'+(v.actual>v.plan?'finance-total-red':'')+'">'+(v.missing?'—':signedMoney(v.actual-v.plan))+'</td></tr>').join('')||'<tr><td colspan="4" class="empty">Нет статей</td></tr>';
 }
 function editStrategyFixed(index=-1){
- if(!isAdmin())return;const c=strategyConfig(),x=c.fixed[index];
+ if(!canManageOperations())return;const c=strategyConfig(),x=c.fixed[index];
  openFinanceEditor(x?'Изменить постоянный расход':'Новый постоянный расход','Сумма в месяц; фактические платежи остаются в разделе «Расходы».',[
  {key:'name',label:'Статья расходов',value:x?.name||'',required:true,maxLength:120},
  {key:'category',label:'Категория фактических операций',type:'select',options:expenseCats.filter(k=>k!==TAX_PAYMENT_CATEGORY&&k!=='Проценты инвесторам').map(k=>[k,k]),value:x?.category||'Офисные расходы'},
@@ -52,7 +53,7 @@ function editStrategyFixed(index=-1){
  {key:'start_month',label:'Начало регулярных платежей',type:'month',value:x?.start_month||today().slice(0,7)}
  ],v=>{const item={id:x?.id||crypto.randomUUID(),name:checkedName(v.name,120),category:v.category,amount:checkedAmount(v.amount,true),due_day:strategyNum(v.due_day,1,31),start_month:v.start_month||null};if(index>=0)c.fixed[index]=item;else c.fixed.push(item);return saveStrategyPatch({fixed:c.fixed})})
 }
-function deleteStrategyFixed(index){if(!isAdmin()||!confirm('Удалить плановую статью? Фактические операции не изменятся.'))return;const c=strategyConfig();c.fixed.splice(index,1);saveStrategyPatch({fixed:c.fixed})}
+function deleteStrategyFixed(index){if(!canManageOperations()||!confirm('Удалить плановую статью? Фактические операции не изменятся.'))return;const c=strategyConfig();c.fixed.splice(index,1);saveStrategyPatch({fixed:c.fixed})}
 function strategyFundRule(versions,date){return versions.filter(x=>x.date<=date).at(-1)||null}
 function strategyEarned(t){return t.type==='income'&&!t.cash_only&&['Комиссия застройщика','Доход программы «Бонус»','Невозвратная бронь','Прочие доходы'].includes(t.category)}
 function strategyExpenseFund(t){
@@ -88,7 +89,7 @@ function renderStrategyFunds(){
  $('strategyFundSources').innerHTML=m.rows.map(({t,alloc,rest})=>'<tr><td>'+financialEventLink({kind:'transaction',id:t.id,label:t.name})+'<div class="statnote">'+fmtDate(t.date)+'</div></td><td>'+money(t.amount)+'</td>'+STRATEGY_FUNDS.map(([k])=>'<td>'+money(alloc[k])+'</td>').join('')+'<td>'+money(rest)+'</td></tr>').join('')||'<tr><td colspan="8" class="empty">Нет начислений за выбранный месяц</td></tr>';
 }
 function editStrategyFunds(){
- if(!isAdmin())return;const c=strategyConfig(),last=c.fundVersions.at(-1),rate=last?.rates||{};
+ if(!canManageOperations())return;const c=strategyConfig(),last=c.fundVersions.at(-1),rate=last?.rates||{};
  openFinanceEditor('Распределение заработанного дохода','Всего не более 100%. Изменение ставки на новую дату не пересчитывает более ранние поступления.',[
  {key:'date',label:'Начало действия',type:'date',value:today(),required:true,min:last?.date||'2020-01-01',max:today()},
  ...STRATEGY_FUNDS.map(([k,label])=>({key:k,label:label+', %',type:'number',min:0,max:100,step:.01,value:rate[k]??(k==='tax'?0:''),required:true}))
