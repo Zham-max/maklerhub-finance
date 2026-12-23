@@ -113,20 +113,71 @@ async function all(table){
   }
 }
 const newest=rows=>rows.sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))||String(a.id).localeCompare(String(b.id)));
+let deferred54=new Set(),navigation54=0;
+const pending54=new WeakMap();
+async function openExtra54(page,sequence){
+ const snapshot=state,uid=user?.id;
+ if(!uid)return;
+ let pending=pending54.get(snapshot);
+ if(!pending){pending=new Map();pending54.set(snapshot,pending)}
+ const budget=page==='budget';
+ if(!pending.has(page)){
+   const task=all(budget?'finance_budgets':'finance_import_review').then(rows=>{
+     if(state!==snapshot||user?.id!==uid||!sessionStore.getItem(FINANCE_AUTH_KEY))return;
+     snapshot[budget?'budgets':'importReview']=newest(rows.map(x=>{if(x.amount!=null)x.amount=Number(x.amount);return x}));
+     deferred54.delete(page);
+   }).finally(()=>pending.delete(page));
+   pending.set(page,task);
+ }
+ const status=$('syncStatus'),label=budget?'● Загружаем бюджет…':'● Загружаем сверку…';
+ if(!busy)status.textContent=label;
+ try{
+   await pending.get(page);
+   if(sequence!==navigation54||user?.id!==uid||!sessionStore.getItem(FINANCE_AUTH_KEY))return;
+   if(snapshot===state){if(budget)renderBudget();else renderImportReview()}
+   go(page);
+ }catch(e){if(sequence===navigation54&&user?.id===uid)toast(friendly(e))}
+ finally{if(status.textContent===label&&!busy)status.textContent='● Общая база'}
+}
 async function loadState(){
   if(!user)throw new Error('NO_MEMBERSHIP');
   const uid=user.id;
   // Verify active membership first; the manager only receives operational settings.
   const member=ensure(await api.from('finance_members').select('role,active').eq('user_id',uid).maybeSingle());
   if(!member?.active||!['admin','accountant','employee','manager'].includes(member.role))throw new Error('NO_MEMBERSHIP');
-  const dataRequest=Promise.all([all('finance_transactions'),all('finance_deals'),all('finance_bonuses'),all('finance_documents'),(member.role==='manager'?managerSettings({}):api.from('finance_settings').select(SETTINGS_FIELDS).eq('id',1).single().then(ensure)),all('finance_accounts'),all('finance_planned_payments'),all('finance_budgets'),all('finance_transfers'),all('finance_import_review'),all('finance_cash_deal_receipts'),all('finance_investors')]).then(value=>({value}),error=>({error}));
+  // Приоритет запросам открытого экрана. Итоги всегда строятся по всем операциям.
+  let page=member.role==='manager'?'deals':'overview';
+  try{
+    const saved=JSON.parse(sessionStore.getItem(FINANCE_PAGE_KEY)||'null');
+    if(saved?.uid===uid&&PAGE_IDS.includes(saved.page))page=saved.page;
+  }catch{}
+  const tables=['finance_transactions','finance_deals','finance_bonuses','finance_documents','finance_settings','finance_accounts','finance_planned_payments','finance_budgets','finance_transfers','finance_import_review','finance_cash_deal_receipts','finance_investors'];
+  const first={deals:1,bonus:2,documents:3,settings:4,accounts:5,calendar:6,budget:7,investors:11}[page]??0;
+  const order=[first,...tables.map((_,i)=>i).filter(i=>i!==first)];
+  const requests=[];
+  for(const i of order){
+    if(i===4)requests[i]=member.role==='manager'?managerSettings({}):api.from('finance_settings').select(SETTINGS_FIELDS).eq('id',1).single().then(ensure);
+    else if((i===7&&page!=='budget'&&!$('page-budget').classList.contains('active'))||
+            (i===9&&page!=='accounts'&&!$('page-accounts').classList.contains('active')))requests[i]=null;
+    else requests[i]=all(tables[i]);
+  }
+  const dataRequest=Promise.all(requests).then(value=>({value}),error=>({error}));
   const result=await dataRequest;if(result.error)throw result.error;
+  // Если во время общей синхронизации сотрудник успел сменить раздел, не показываем неполные данные.
+  while(user?.id===uid){
+    const missing=$('page-budget').classList.contains('active')?7:$('page-accounts').classList.contains('active')?9:-1;
+    if(missing<0||result.value[missing]!==null)break;
+    result.value[missing]=await all(tables[missing]);
+  }
   const [tx,ds,bs,docs,settings,accounts,planned,budgets,transfers,importReview,cashDealReceipts,investors]=result.value;
   if(user?.id!==uid||!sessionStore.getItem(FINANCE_AUTH_KEY))return;
   if(role&&role!==member.role){closeFinanceEditor();closeDocPreview();closeInlineDocs(true);closeModal();clearTeamView();$('auditRows').textContent='';}
   role=member.role;
   const num=(o,keys)=>{for(const k of keys)if(o[k]!=null)o[k]=Number(o[k]);return o};
-  state={transactions:newest(tx.map(o=>num(o,['amount']))),deals:newest(ds.map(o=>num(o,['advance','fee','expected','property_price','fee_rate']))),bonuses:newest(bs.map(o=>num(o,['amount','rate','reward','reward_exact']))),documents:newest(docs),accounts:newest(accounts.map(o=>num(o,['opening_balance']))),planned:newest(planned.map(o=>num(o,['amount']))),budgets:newest(budgets.map(o=>num(o,['amount']))),transfers:newest(transfers.map(o=>num(o,['amount']))),importReview:newest(importReview.map(o=>num(o,['amount']))),cashDealReceipts,investors:newest(investors.map(o=>num(o,['principal','rate']))),capital:Number(settings.capital),company_name:settings.company_name,tax_rate:settings.tax_rate==null?null:Number(settings.tax_rate),tax_base:settings.tax_base,strategy_config:settings.strategy_config||{}};
+  state={transactions:newest(tx.map(o=>num(o,['amount']))),deals:newest(ds.map(o=>num(o,['advance','fee','expected','property_price','fee_rate']))),bonuses:newest(bs.map(o=>num(o,['amount','rate','reward','reward_exact']))),documents:newest(docs),accounts:newest(accounts.map(o=>num(o,['opening_balance']))),planned:newest(planned.map(o=>num(o,['amount']))),budgets:newest((budgets||[]).map(o=>num(o,['amount']))),transfers:newest(transfers.map(o=>num(o,['amount']))),importReview:newest((importReview||[]).map(o=>num(o,['amount']))),cashDealReceipts,investors:newest(investors.map(o=>num(o,['principal','rate']))),capital:Number(settings.capital),company_name:settings.company_name,tax_rate:settings.tax_rate==null?null:Number(settings.tax_rate),tax_base:settings.tax_base,strategy_config:settings.strategy_config||{}};
+  deferred54=new Set();
+  if(!budgets)deferred54.add('budget');
+  if(!importReview)deferred54.add('accounts');
   $('companyName').value=state.company_name;
   $('companyBrand').textContent=state.company_name;syncTaxSettings();
   $('roleLabel').textContent={admin:'Руководитель',manager:'Менеджер',accountant:'Бухгалтер',employee:'Сотрудник'}[role];
@@ -826,7 +877,22 @@ function linkOptions(){return Object.keys(docKinds).flatMap(kind=>recordList(kin
 function setSelectOptions(el,html,previous,fallback){
   el.innerHTML=html;el.value=previous; if(el.value!==previous)el.value=fallback;
 }
-function linkedDocs(kind,id){return state.documents.filter(d=>d[kind+'_id']===id)}
+const docIndex54=new WeakMap();
+function linkedDocs(kind,id){
+ const docs=state.documents;
+ let index=docIndex54.get(docs);
+ if(!index){index=new Map();docIndex54.set(docs,index)}
+ if(!index.has(kind)){
+   const groups=new Map();
+   for(const d of docs){
+     const key=d[kind+'_id'];
+     if(!groups.has(key))groups.set(key,[]);
+     groups.get(key).push(d);
+   }
+   index.set(kind,groups)
+ }
+ return index.get(kind).get(id)||[]
+}
 function docCell(kind,id){
   const count=linkedDocs(kind,id).length;
   return '<button type="button" class="doc-pill '+(count?'has-doc':'')+'" onclick="openLinkedDocs(\''+kind+'\',\''+esc(id)+'\')" title="Документы этой записи">'+(count?'▣ '+count+' '+(count===1?'файл':count>=2&&count<=4?'файла':'файлов'):canWrite()?'＋ Прикрепить':'Нет файлов')+'</button>';
@@ -1136,7 +1202,10 @@ function initMobileTables(){
   }
  }
 }
-function go(page){if(!canAccessPage(page))return;if(user)sessionStore.setItem(FINANCE_PAGE_KEY,JSON.stringify({uid:user.id,page}));document.querySelectorAll('.section').forEach(x=>x.classList.remove('active'));document.getElementById('page-'+page).classList.add('active');document.querySelectorAll('.navbtn').forEach(x=>x.classList.toggle('active',x.dataset.page===page&&!x.dataset.strategyLink));document.getElementById('crumb').textContent=document.querySelector('[data-page="'+page+'"]').textContent.trim();syncMobileNavigation(page);closeMobileMenu();if(mobileViewport.matches)window.scrollTo(0,0);if(page==='team')loadTeam();if(page==='strategy')strategyTab(isManager()?'fixed':'growth')}
+function go(page){if(!canAccessPage(page))return;
+ const sequence=++navigation54;
+ if(user&&deferred54.has(page))return openExtra54(page,sequence);
+ renderSection54(page);if(user)sessionStore.setItem(FINANCE_PAGE_KEY,JSON.stringify({uid:user.id,page}));document.querySelectorAll('.section').forEach(x=>x.classList.remove('active'));document.getElementById('page-'+page).classList.add('active');document.querySelectorAll('.navbtn').forEach(x=>x.classList.toggle('active',x.dataset.page===page&&!x.dataset.strategyLink));document.getElementById('crumb').textContent=document.querySelector('[data-page="'+page+'"]').textContent.trim();syncMobileNavigation(page);closeMobileMenu();if(mobileViewport.matches)window.scrollTo(0,0);if(page==='team')loadTeam();if(page==='strategy')strategyTab(isManager()?'fixed':'growth')}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function txDateTitle(date){
   const value=new Date(date+'T12:00:00');
@@ -1184,7 +1253,18 @@ for(const type of ['income','expense','dds']){
   $(type+'Period').onchange=()=>{const period=$(type+'Period').value;if(period!=='custom')setTxPeriod(type,period)};
   for(const field of ['From','To'])$(type+field).onchange=()=>{$(type+'Period').value='custom';if(type==='dds')renderDds();else renderTx(type)};
 }
-function render(){let ins=state.transactions.filter(x=>x.type==='income'&&!x.cash_only),outs=state.transactions.filter(x=>x.type==='expense'&&!x.cash_only),a=sum(ins),b=sum(outs);document.getElementById('statIncome').textContent=money(a);document.getElementById('statExpense').textContent=money(b);document.getElementById('statProfit').textContent=money(a-b);document.getElementById('statCount').textContent=state.transactions.length;document.getElementById('recentRows').innerHTML=state.transactions.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,6).map(x=>'<tr><td><b>'+esc(x.name)+'</b></td><td>'+esc(x.category)+'</td><td>'+esc(x.date)+'</td><td>'+(x.type==='income'?'+':'−')+money(x.amount)+'</td><td><span class="tag">'+(x.cash_only?'Движение денег':x.type==='income'?'Поступление':'Учтено')+'</span></td><td>'+docCell('transaction',x.id)+'</td></tr>').join('')||'<tr><td colspan="6" class="empty">Добавьте первую операцию</td></tr>';renderTx('income');renderTx('expense');let cats=[...new Set(outs.map(x=>x.category))];document.getElementById('expenseBreakdown').innerHTML=cats.length?cats.map(c=>{let v=sum(outs.filter(x=>x.category===c));return '<div style="margin:13px 0"><div style="display:flex;justify-content:space-between;margin-bottom:6px"><span>'+esc(c)+'</span><b>'+money(v)+'</b></div><div class="progress"><span style="width:'+Math.min(100,v/Math.max(1,b)*100)+'%"></span></div></div>'}).join(''):'<div class="empty">Пока нет расходов</div>';let months=[];for(let i=5;i>=0;i--){let d=new Date();d.setMonth(d.getMonth()-i);let m=d.getMonth(),y=d.getFullYear();let f=state.transactions.filter(x=>{let z=new Date(x.date+'T12:00:00');return z.getMonth()===m&&z.getFullYear()===y});months.push({label:d.toLocaleDateString('ru-RU',{month:'short'}),inc:sum(f.filter(x=>x.type==='income')),out:sum(f.filter(x=>x.type==='expense'))})}let max=Math.max(1,...months.flatMap(x=>[x.inc,x.out]));document.getElementById('chart').innerHTML=months.map(m=>'<div class="barcol"><div class="barpair"><div class="bar in" style="height:'+Math.max(3,m.inc/max*130)+'px"></div><div class="bar out" style="height:'+Math.max(3,m.out/max*130)+'px"></div></div><span class="barlabel">'+m.label+'</span></div>').join('');renderDeals();renderBonus();document.getElementById('capitalTotal').textContent=money(state.capital);document.getElementById('capitalInput').value=state.capital||'';let active=activeFundingPrincipal();document.getElementById('capitalActive').textContent=money(active);document.getElementById('capitalFree').textContent=money(state.capital-active);document.getElementById('capitalIncome').textContent=money(expectedCompanyIncome().total);renderTaxOverview();calc();renderPlanning()}
+const tableRender54={income:()=>renderTx('income'),expenses:()=>renderTx('expense'),deals:renderDeals,bonus:renderBonus};
+const dirtyTables54=new Set();
+function renderSection54(page){
+ if(!dirtyTables54.has(page))return;
+ tableRender54[page]();dirtyTables54.delete(page)
+}
+function render(){let ins=state.transactions.filter(x=>x.type==='income'&&!x.cash_only),outs=state.transactions.filter(x=>x.type==='expense'&&!x.cash_only),a=sum(ins),b=sum(outs);document.getElementById('statIncome').textContent=money(a);document.getElementById('statExpense').textContent=money(b);document.getElementById('statProfit').textContent=money(a-b);document.getElementById('statCount').textContent=state.transactions.length;document.getElementById('recentRows').innerHTML=state.transactions.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,6).map(x=>'<tr><td><b>'+esc(x.name)+'</b></td><td>'+esc(x.category)+'</td><td>'+esc(x.date)+'</td><td>'+(x.type==='income'?'+':'−')+money(x.amount)+'</td><td><span class="tag">'+(x.cash_only?'Движение денег':x.type==='income'?'Поступление':'Учтено')+'</span></td><td>'+docCell('transaction',x.id)+'</td></tr>').join('')||'<tr><td colspan="6" class="empty">Добавьте первую операцию</td></tr>';for(const page of Object.keys(tableRender54)){
+   dirtyTables54.add(page);
+   if(!user||!role||$('page-'+page).classList.contains('active'))renderSection54(page);
+   else $(page==='expenses'?'expenseRows':page==='deals'?'dealRows':page+'Rows').replaceChildren();
+ }
+ let cats=[...new Set(outs.map(x=>x.category))];document.getElementById('expenseBreakdown').innerHTML=cats.length?cats.map(c=>{let v=sum(outs.filter(x=>x.category===c));return '<div style="margin:13px 0"><div style="display:flex;justify-content:space-between;margin-bottom:6px"><span>'+esc(c)+'</span><b>'+money(v)+'</b></div><div class="progress"><span style="width:'+Math.min(100,v/Math.max(1,b)*100)+'%"></span></div></div>'}).join(''):'<div class="empty">Пока нет расходов</div>';let months=[];for(let i=5;i>=0;i--){let d=new Date();d.setMonth(d.getMonth()-i);let m=d.getMonth(),y=d.getFullYear();let f=state.transactions.filter(x=>{let z=new Date(x.date+'T12:00:00');return z.getMonth()===m&&z.getFullYear()===y});months.push({label:d.toLocaleDateString('ru-RU',{month:'short'}),inc:sum(f.filter(x=>x.type==='income')),out:sum(f.filter(x=>x.type==='expense'))})}let max=Math.max(1,...months.flatMap(x=>[x.inc,x.out]));document.getElementById('chart').innerHTML=months.map(m=>'<div class="barcol"><div class="barpair"><div class="bar in" style="height:'+Math.max(3,m.inc/max*130)+'px"></div><div class="bar out" style="height:'+Math.max(3,m.out/max*130)+'px"></div></div><span class="barlabel">'+m.label+'</span></div>').join('');document.getElementById('capitalTotal').textContent=money(state.capital);document.getElementById('capitalInput').value=state.capital||'';let active=activeFundingPrincipal();document.getElementById('capitalActive').textContent=money(active);document.getElementById('capitalFree').textContent=money(state.capital-active);document.getElementById('capitalIncome').textContent=money(expectedCompanyIncome().total);renderTaxOverview();calc();renderPlanning()}
 function calc(){let p=Number(document.getElementById('calcPrice')?.value)||0,r=Number(document.getElementById('calcRate')?.value)||0,a=Number(document.getElementById('calcBonusAmount')?.value)||0,b=Number(document.getElementById('calcBonusRate')?.value)||0;document.getElementById('calcCommission').textContent=money(p*r/100);document.getElementById('calcBonusReturn').textContent=money(a*(1+b/100))}
 function exportCSV(){let rows=[['Тип','Дата','Название','Категория','Сумма RUB','Контрагент','Счёт','Направление','Источник','Влияние на прибыль'],...state.transactions.map(x=>[x.type,x.date,x.name,x.category,x.amount,x.party||'',accountName(x.account_id),directionLabels[categoryDirection(x)],x.source_mode||'ручная',x.cash_only?'Только движение денег':'Доход/расход'])];let csv='\ufeff'+rows.map(r=>r.map(v=>'"'+csvSafe(v).replace(/"/g,'""')+'"').join(';')).join('\n');let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='maklerhub-finance.csv';a.click();URL.revokeObjectURL(a.href)}
 function downloadBackup(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.download='maklerhub-finance-backup.json';a.click();URL.revokeObjectURL(a.href)}
@@ -1656,7 +1736,7 @@ function toggleImportReview(id){
  return savePlanningRow('finance_import_review',id,{resolved:!x.resolved},'Статус сверки обновлён');
 }
 function renderPlanning(){
- const moves=cashMovements();renderAccounts(moves);renderDds(moves);renderImportReview();renderCalendar(moves);renderBudget();renderProfitability();renderStrategy();renderInvestors();renderCfoOverview();renderCfoProperties();
+ const moves=cashMovements();renderAccounts(moves);renderDds(moves);if(!user||!deferred54.has('accounts'))renderImportReview();renderCalendar(moves);if(!user||!deferred54.has('budget'))renderBudget();renderProfitability();renderStrategy();renderInvestors();renderCfoOverview();renderCfoProperties();
  const f=forecastModel(30,moves);setMoney('overviewCash',f.start);
  $('overviewGap').textContent=f.start===null?'—':f.firstGap?money(Math.abs(f.min)):'Нет';$('overviewGap').classList.toggle('finance-total-red',!!f.firstGap);
 }
